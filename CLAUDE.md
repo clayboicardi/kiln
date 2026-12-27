@@ -16,6 +16,7 @@ Kiln by Clayworks is a from-scratch Android + Windows Desktop music player. Pers
 |---|---|
 | Pick up the next session's work | `docs/sessions/2026-09-23-session-27-handoff.md` (catch-up after the break: #31 closed, #28 merged but waiting on its smoke; open: #28 smoke / #32 dedup / Spec Sheet aesthetic redesign / 2b-B B1) |
 | Understand the design contract | `docs/superpowers/specs/2026-05-18-kiln-rebuild-design.md` |
+| Plan or build listening history or the AI assistant | `docs/superpowers/specs/2026-12-27-ai-assistant-and-listening-history-design.md` (awaiting Clay's approval; no code before that) |
 | Plan or sequence work | `docs/superpowers/plans/2026-05-18-kiln-execution-plan.md` |
 | Continue Pre-MVP Research | `docs/decisions/2026-05-18-library-vetting.md` (append-only log) |
 | Execute MVP Session 1-3 scaffold | `docs/scaffold/2026-05-18-mvp-session-1-prep.md` |
@@ -49,7 +50,8 @@ This project replaces JAMZ!!! at `C:\Users\chawo\Projects\JAMZ!!!\`. JAMZ was a 
 - **Don't change soft locks (spec items 2, 4, 7) without explicit "this is a soft-lock revisit because [new variable]" conversation with Clay.**
 - **Don't change hard locks (spec items 1, 3, 5, 6, 8, 9)** without strong reason — they ripple through other decisions.
 - **Don't batch multiple changes into one commit.**
-- **Don't add features beyond the spec's anti-roadmap (§11).** Explicitly cut: Tidal, Spatial Audio, AI/LLM features, cross-device handoff, MIDI controller for EQ, iOS, Linux, macOS, Wear, Tablet-optimized, Auto, Tag editing, Lyrics, Last.fm scrobbling, BT codec readouts, Podcasts.
+- **Don't add features beyond the spec's anti-roadmap (§11).** Explicitly cut: Tidal, Spatial Audio, cross-device handoff, MIDI controller for EQ, iOS, Linux, macOS, Wear, Tablet-optimized, Auto, Tag editing, Lyrics, Last.fm scrobbling, BT codec readouts, Podcasts.
+- **Don't add AI features beyond `docs/superpowers/specs/2026-12-27-ai-assistant-and-listening-history-design.md`.** The old no-AI rule was replaced on 2026-12-27. AI is optional, runs on the user's own key, and only when they ask. Playback, search and browsing must never need it, and with no key set Kiln makes no network calls. Never commit a key or anyone's real listening data.
 
 ## Build/Dep Gotchas (discovered MVP Sessions 1-7)
 

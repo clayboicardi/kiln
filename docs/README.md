@@ -26,7 +26,8 @@ docs/
 ├── README.md                          ← you are here
 ├── superpowers/
 │   ├── specs/
-│   │   └── 2026-05-18-kiln-rebuild-design.md      Locked design spec
+│   │   ├── 2026-05-18-kiln-rebuild-design.md      Locked design spec
+│   │   └── 2026-12-27-ai-assistant-and-listening-history-design.md  Assistant + listening history (awaiting approval)
 │   └── plans/
 │       └── 2026-05-18-kiln-execution-plan.md      Execution plan + risk register
 ├── decisions/

@@ -34,7 +34,7 @@
 
 **Scope math vs original (a′) lock:** Original (a′) was 80-140hr. Falsify-integrated reality is 205-335hr. The "smaller scope" win from Option (a′) partially evaporates because the bit-perfect claim is being made verifiable (null-test gate + JNA-libFLAC software decode) rather than locked as marketing copy. Quality-first per Clay's 2026-05-23 directive.
 
-**Anti-roadmap §11 unchanged.** No Tidal, no Spatial Audio, no AI/LLM, no iOS/Linux/macOS, no Auto, no Tag editing, no Lyrics, no Last.fm scrobbling, no BT codec readouts, no Podcasts, no MIDI EQ controller, no cross-device handoff. All explicitly cut.
+**Anti-roadmap §11 unchanged.** No Tidal, no Spatial Audio, no AI/LLM, no iOS/Linux/macOS, no Auto, no Tag editing, no Lyrics, no Last.fm scrobbling, no BT codec readouts, no Podcasts, no MIDI EQ controller, no cross-device handoff. All explicitly cut. _(2026-12-27: the AI/LLM cut was replaced by [`2026-12-27-ai-assistant-and-listening-history-design.md`](../specs/2026-12-27-ai-assistant-and-listening-history-design.md). It is separate from Phase 2b.)_
 
 ---
 
@@ -577,7 +577,7 @@ These trigger a STOP + Clay-conversation:
 
 - Tidal (cut 2026-05-18; permanent)
 - Spatial Audio / HRTF
-- AI/LLM features
+- AI/LLM features _(cut replaced 2026-12-27, see [`2026-12-27-ai-assistant-and-listening-history-design.md`](../specs/2026-12-27-ai-assistant-and-listening-history-design.md); still not part of Phase 2b)_
 - Cross-device handoff
 - iOS / Linux / macOS
 - Wear / Tablet-optimized / Auto
