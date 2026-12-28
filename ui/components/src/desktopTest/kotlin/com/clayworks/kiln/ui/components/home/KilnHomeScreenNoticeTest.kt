@@ -1,6 +1,6 @@
-// Skip notices show as an app-shell Snackbar, visible on every tab (#37, R20). Playback starts
-// from Library or Search without switching tabs, so a notice collected only by Now Playing would
-// be dropped (the player's notices flow has replay = 0).
+// Playback errors and skip notices show as an app-shell Snackbar, visible on every tab (#37, R20).
+// Playback starts from Library or Search without switching tabs, so an error shown only by Now
+// Playing goes unseen, and a notice collected only there is dropped (the flow has replay = 0).
 
 package com.clayworks.kiln.ui.components.home
 
@@ -63,10 +63,11 @@ class KilnHomeScreenNoticeTest {
         override val notices = MutableSharedFlow<PlaybackNotice>(extraBufferCapacity = 8)
     }
 
-    @Test
-    fun `a skip notice shows as a snackbar on the Library tab, then clears`() {
-        val diagnostics = FakeDiagnostics()
-        val player = FakePlatformPlayer(initialItem = track, initialState = PlayerState.Ready(isPlaying = true))
+    private val diagnostics = FakeDiagnostics()
+    private val player = FakePlatformPlayer(initialItem = track, initialState = PlayerState.Ready(isPlaying = true))
+
+    /** The home screen on its default tab, Library, with the clock in the test's hands. */
+    private fun showLibraryTab() {
         composeRule.setContent {
             CompositionLocalProvider(
                 LocalPlayer provides player,
@@ -82,12 +83,54 @@ class KilnHomeScreenNoticeTest {
         }
         composeRule.waitForIdle()
 
-        // Library is the default tab, and the notice fires while it's showing.
         composeRule.onNode(hasText("Library") and isSelected()).assertExists()
-        // The shell's collector is subscribed, so the replay = 0 emit below can't be dropped.
+        // The shell's collector is subscribed, so a replay = 0 emit can't be dropped.
         assertEquals(1, diagnostics.notices.subscriptionCount.value)
-
         composeRule.mainClock.autoAdvance = false
+    }
+
+    @Test
+    fun `an unplayable pick says so on the Library tab, then clears`() {
+        showLibraryTab()
+        player.state.value = PlayerState.Loading
+        player.state.value = PlayerState.Error(PlayerError.FormatUnsupported("AAC"))
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Can't play this file: AAC isn't supported yet").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.onNodeWithText("Can't play this file: AAC isn't supported yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun `losing the output says so on the Library tab`() {
+        showLibraryTab()
+        player.state.value = PlayerState.Error(PlayerError.DeviceUnavailable("no audio output device"))
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Output device unavailable: no audio output device").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an error from before the screen was built isn't announced again`() {
+        player.state.value = PlayerState.Error(PlayerError.FormatUnsupported("AAC"))
+        showLibraryTab()
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Can't play this file: AAC isn't supported yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a notice replaces the error it follows`() {
+        // Skip-ahead passes through an error for each song it tries. The notice says what came of it.
+        showLibraryTab()
+        player.state.value = PlayerState.Error(PlayerError.FormatUnsupported("AAC"))
+        composeRule.mainClock.advanceTimeBy(500)
+        diagnostics.notices.tryEmit(PlaybackNotice.GaveUp(3))
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Stopped after 3 unplayable tracks in a row").assertIsDisplayed()
+        composeRule.onNodeWithText("Can't play this file: AAC isn't supported yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a skip notice shows as a snackbar on the Library tab, then clears`() {
+        showLibraryTab()
         diagnostics.notices.tryEmit(PlaybackNotice.Skipped("Hidden Track", PlayerError.FormatUnsupported("AAC")))
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.onNodeWithText(MESSAGE).assertIsDisplayed()

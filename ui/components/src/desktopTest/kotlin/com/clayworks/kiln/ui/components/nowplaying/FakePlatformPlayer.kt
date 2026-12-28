@@ -21,7 +21,6 @@ internal class FakePlatformPlayer(
     initialItem: MediaItem,
     initialState: PlayerState,
 ) : PlatformPlayer {
-    private val _state = MutableStateFlow(initialState)
     private val _queue = MutableStateFlow(
         QueueState(
             items = listOf(initialItem),
@@ -34,7 +33,8 @@ internal class FakePlatformPlayer(
     private val _volume = MutableStateFlow(VolumeState(linear = 1.0f, muted = false))
     private val _processors = MutableStateFlow<List<AudioProcessor>>(emptyList())
 
-    override val state: StateFlow<PlayerState> = _state
+    /** Set it to move the player to another state. */
+    override val state = MutableStateFlow(initialState)
     override val queue: StateFlow<QueueState> = _queue
     override val positionMs: StateFlow<Long> = _positionMs
     override val volume: StateFlow<VolumeState> = _volume

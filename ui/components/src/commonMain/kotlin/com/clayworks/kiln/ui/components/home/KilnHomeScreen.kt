@@ -6,7 +6,7 @@
 // layer (MainActivity / Main.kt route `showSettings` boolean toggles
 // between KilnHomeScreen and SettingsRoute).
 //
-// Playback skip notices (#37, R20) show here as a Snackbar so they're visible on
+// Playback errors and skip notices (#37, R20) show here as a Snackbar so they're visible on
 // every tab: playback starts from Library or Search without switching tabs, and
 // the player's notices flow has replay = 0.
 
@@ -39,14 +39,20 @@ import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.Tab
 import cafe.adriel.voyager.navigator.tab.TabNavigator
 import com.clayworks.kiln.audio.playback.PlatformPlayer
+import com.clayworks.kiln.audio.playback.PlayerState
 import com.clayworks.kiln.library.source.MusicSource
 import com.clayworks.kiln.ui.components.library.LibraryTab
 import com.clayworks.kiln.ui.components.nowplaying.NowPlayingTab
 import com.clayworks.kiln.ui.components.playback.noticeMessage
+import com.clayworks.kiln.ui.components.playback.playerErrorMessage
 import com.clayworks.kiln.ui.components.search.SearchTab
 import com.clayworks.kiln.ui.components.specsheet.LocalPlaybackDiagnostics
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,14 +69,17 @@ fun KilnHomeScreen(
     val nowPlayingTab = remember { NowPlayingTab() }
     val searchTab = remember(musicSource, player, libraryRevision) { SearchTab(musicSource, player, libraryRevision) }
 
-    // collectLatest: a newer notice replaces the one showing (cancelling showSnackbar dismisses it).
-    // On Android the default NoPlaybackDiagnostics never emits, so nothing shows.
+    // Playback starts from Library and Search without leaving them, so errors show here too, not only
+    // on Now Playing. collectLatest: a newer message replaces the one showing (cancelling showSnackbar
+    // dismisses it), so skip-ahead ends on the notice that says what came of it.
     val snackbarHostState = remember { SnackbarHostState() }
     val diagnostics = LocalPlaybackDiagnostics.current
-    LaunchedEffect(diagnostics) {
-        diagnostics.notices.collectLatest {
-            snackbarHostState.showSnackbar(noticeMessage(it), duration = SnackbarDuration.Short)
-        }
+    LaunchedEffect(player, diagnostics) {
+        merge(
+            // drop(1): a state from before this screen was built (a rotation, say) is old news.
+            player.state.drop(1).filterIsInstance<PlayerState.Error>().map { playerErrorMessage(it.cause) },
+            diagnostics.notices.map(::noticeMessage),
+        ).collectLatest { snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short) }
     }
 
     TabNavigator(libraryTab) {

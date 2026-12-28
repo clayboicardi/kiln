@@ -78,6 +78,10 @@ class PlaybackMessagesTest {
             "Skipped 2morrow: Can't play this file: AAC isn't supported yet",
             noticeMessage(PlaybackNotice.Skipped("2morrow", PlayerError.FormatUnsupported("AAC"))),
         )
+        assertEquals(
+            "Stopped at 2morrow: Can't play this file: AAC isn't supported yet",
+            noticeMessage(PlaybackNotice.Stopped("2morrow", PlayerError.FormatUnsupported("AAC"))),
+        )
         assertEquals("Stopped after 3 unplayable tracks in a row", noticeMessage(PlaybackNotice.GaveUp(3)))
     }
 }
