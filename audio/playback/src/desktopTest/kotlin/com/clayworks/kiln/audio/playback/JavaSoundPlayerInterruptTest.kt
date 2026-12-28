@@ -155,6 +155,38 @@ class JavaSoundPlayerInterruptTest {
         assertEquals(1, port.calls.count { it == "close" })
     }
 
+    /** Plays its buffer in real time and holds it while stopped, as Java Sound does. Takes no writes. */
+    private class PlayingOutLine(queuedMs: Long, private val real: PcmOutputLine) : PcmOutputLine by real {
+        private var queued = queuedMs * 1_000_000
+        private var startedAt: Long? = null
+        @Volatile var lostNanos: Long? = null
+            private set
+        var beforeInterrupt: () -> Unit = {}
+
+        override val bufferNanos = 100_000_000L
+        override val isRunning: Boolean @Synchronized get() = startedAt != null
+        @Synchronized override fun queuedNanos() = (queued - (startedAt?.let { System.nanoTime() - it } ?: 0L)).coerceAtLeast(0L)
+        @Synchronized override fun start() { if (startedAt == null) startedAt = System.nanoTime() }
+        @Synchronized override fun stop() { queued = queuedNanos(); startedAt = null }
+        override fun interrupt() { beforeInterrupt(); stop() }
+        override fun close() { if (lostNanos == null) lostNanos = queuedNanos() }
+    }
+
+    @Test
+    fun `an interrupt that lands late in a song's ending doesn't cut it off`() = runBlocking {
+        // Next on the last song changes nothing, so the actor re-arms the line and plays on. If the
+        // interrupt that came with it lands after that, the line is stopped with the ending still in it.
+        val line = PlayingOutLine(queuedMs = 90, WasapiOutputLine(port, fmt))
+        val player = player(line)
+        player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        withTimeout(5_000) { player.state.first { it == PlayerState.Ready(isPlaying = true) } }
+        stream.signalEof()
+        line.beforeInterrupt = { runBlocking { player.awaitDrained() } }
+        player.skipToNext()
+        withTimeout(5_000) { player.state.first { it == PlayerState.Idle } }
+        assertEquals(0L, line.lostNanos, "ns of the ending never played")
+    }
+
     @Test
     fun `a seek drops what was left of the old frame`() = runBlocking {
         val player = player()

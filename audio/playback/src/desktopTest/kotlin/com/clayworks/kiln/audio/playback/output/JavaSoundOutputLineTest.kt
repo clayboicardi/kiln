@@ -43,6 +43,18 @@ class JavaSoundOutputLineTest {
     }
 
     @Test
+    fun `isRunning follows start, stop and interrupt`() {
+        // Java Sound's own flag says no after a start() until the next write (here: always).
+        val line = JavaSoundOutputLine(FakeSourceDataLine(), fmt)
+        val seen = mutableListOf(line.isRunning)
+        line.start(); seen += line.isRunning
+        line.interrupt(); seen += line.isRunning
+        line.start(); seen += line.isRunning
+        line.stop(); seen += line.isRunning
+        assertEquals(listOf(false, true, false, true, false), seen)
+    }
+
+    @Test
     fun `setVolume without a gain control is a no-op`() {
         JavaSoundOutputLine(FakeSourceDataLine(), fmt).setVolume(0.5f) // must not throw
     }

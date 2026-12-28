@@ -156,6 +156,7 @@ internal class JavaSoundPlayerImpl(
     private var frameChan: ReceiveChannel<AudioFrame>? = null
     // What an interrupted write left over. Written before the next frame, unless the song changes or seeks.
     private var unwritten: Unwritten? = null
+    // Times in a row the line took or played nothing, with no command to explain it.
     private var stalledWrites: Int = 0
     // Set once the current song is fully written: when the line will have played its last buffered audio.
     private var tailEndsAtNanos: Long? = null
@@ -673,7 +674,15 @@ internal class JavaSoundPlayerImpl(
     private suspend fun playOutTail(endsAtNanos: Long) {
         val remaining = endsAtNanos - System.nanoTime()
         if (remaining <= 0L) {
-            advanceOnEof()
+            // Stopped on the way: on Java Sound, by an interrupt that landed after its command was handled.
+            // Play the rest, but only try so often. Audio left over is no sign of that by itself: Java
+            // Sound still reports some after it has played it all.
+            val left = if (line?.isRunning == false) tailNanos() else 0L
+            if (left > 0L && ++stalledWrites < MAX_STALLED_WRITES && runCatching { line?.start() }.isSuccess) {
+                tailEndsAtNanos = System.nanoTime() + left
+            } else {
+                advanceOnEof()
+            }
             return
         }
         select {

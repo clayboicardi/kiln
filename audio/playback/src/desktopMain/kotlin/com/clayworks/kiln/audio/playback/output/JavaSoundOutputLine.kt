@@ -25,10 +25,21 @@ internal class JavaSoundOutputLine(
     override val bufferNanos: Long =
         framesToNanos((line.bufferSize / frameBytes).toLong(), sourceFormat.sampleRateHz)
 
-    override val isRunning: Boolean get() = line.isRunning
+    // Our own flag: SourceDataLine.isRunning stays false after a start() until the next write. Every
+    // start and stop holds the lock, because interrupt() comes from another thread.
+    private var running = false
+    override val isRunning: Boolean @Synchronized get() = running
 
-    override fun start() = line.start()
-    override fun stop() = line.stop()
+    @Synchronized override fun start() {
+        line.start()
+        running = true
+    }
+
+    @Synchronized override fun stop() {
+        running = false
+        line.stop()
+    }
+
     override fun flush() = line.flush()
     override fun write(bytes: ByteArray, off: Int, len: Int): Int = line.write(bytes, off, len)
 
@@ -56,7 +67,7 @@ internal class JavaSoundOutputLine(
 
     override fun interrupt() {
         // SourceDataLine.stop() is thread-safe and makes a blocked write() return.
-        runCatching { line.stop() }
+        runCatching { stop() }
     }
 
     override fun close() {
