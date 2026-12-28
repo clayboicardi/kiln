@@ -1,8 +1,10 @@
 // WasapiClient: the COM RenderPort (#37). Opens the DEFAULT multimedia render endpoint on every
 // open (so a replugged/changed default device is picked up at the next track), initializes a
-// shared-mode stream with AUTOCONVERTPCM, sets the stream's own level to STREAM_HEADROOM (separate
-// from the session volume, which is the user's), and exposes the render client + session volume. Every
-// call happens on the opening thread (COM initialized there by ComInit). close() releases in
+// shared-mode stream with AUTOCONVERTPCM, and exposes the render client + the stream's own volume.
+// That volume carries both STREAM_HEADROOM and Kiln's volume and mute. The session volume
+// (ISimpleAudioVolume) is never touched: it's the user's Volume Mixer slider, and Windows keeps it
+// per app and per device, so a mute written there would outlive the track, the device and the app.
+// Every call happens on the opening thread (COM initialized there by ComInit). close() releases in
 // reverse acquisition order and is idempotent.
 
 package com.clayworks.kiln.audio.playback.nativeio.wasapi
@@ -18,7 +20,8 @@ import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 
 internal class WasapiClient private constructor(
-    private val acquired: List<ComPtr>, // enumerator, device, audioClient, renderClient, volume, streamVolume
+    private val acquired: List<ComPtr>, // enumerator, device, audioClient, renderClient, streamVolume
+    private val streamChannels: Int,
     private val blockAlign: Int,
     override val bufferFrames: Int,
     override val clientRateHz: Int,
@@ -27,8 +30,7 @@ internal class WasapiClient private constructor(
 
     private val audioClient = acquired[2]
     private val renderClient = acquired[3]
-    private val volume = acquired[4]
-    private val streamVolume = acquired[5]
+    private val streamVolume = acquired[4]
     private val padding = IntByReference()
     private val data = PointerByReference()
     private var closed = false
@@ -69,16 +71,15 @@ internal class WasapiClient private constructor(
 
     override fun setVolume(level: Float) {
         ensureOpen()
-        HResults.check(volume.call(Vt.SAV_SET_MASTER_VOLUME, level, null), "SetMasterVolume")
+        setStreamLevel(streamVolume, streamChannels, level)
     }
 
     /** The stream's own level per channel. Only the device test reads it. */
     internal fun streamLevels(): List<Float> {
         ensureOpen()
-        val channels = channelCount(streamVolume)
-        val levels = Memory(4L * channels)
-        HResults.check(streamVolume.call(Vt.STV_GET_ALL_VOLUMES, channels, levels), "GetAllVolumes")
-        return levels.getFloatArray(0, channels).toList()
+        val levels = Memory(4L * streamChannels)
+        HResults.check(streamVolume.call(Vt.STV_GET_ALL_VOLUMES, streamChannels, levels), "GetAllVolumes")
+        return levels.getFloatArray(0, streamChannels).toList()
     }
 
     override fun close() {
@@ -109,9 +110,17 @@ internal class WasapiClient private constructor(
             return count.value
         }
 
+        /** [level] 1 is Kiln's full volume: STREAM_HEADROOM, not 0 dB. */
+        private fun setStreamLevel(streamVolume: ComPtr, channels: Int, level: Float) {
+            val levels = Memory(4L * channels).apply {
+                write(0, FloatArray(channels) { level * WasapiConst.STREAM_HEADROOM }, 0, channels)
+            }
+            HResults.check(streamVolume.call(Vt.STV_SET_ALL_VOLUMES, channels, levels), "SetAllVolumes")
+        }
+
         fun open(format: DecodedAudioFormat, wfx: ByteArray, bufferMs: Int): WasapiClient {
             ComInit.ensure()
-            val acquired = ArrayList<ComPtr>(6)
+            val acquired = ArrayList<ComPtr>(5)
             try {
                 val ppv = PointerByReference()
                 HResults.check(
@@ -142,16 +151,10 @@ internal class WasapiClient private constructor(
                 HResults.check(audioClient.call(Vt.AC_GET_BUFFER_SIZE, frames), "GetBufferSize")
                 HResults.check(audioClient.call(Vt.AC_GET_SERVICE, WasapiIds.IID_IAudioRenderClient, ppv), "GetService(render)")
                 ComPtr(ppv.value).also(acquired::add)
-                HResults.check(audioClient.call(Vt.AC_GET_SERVICE, WasapiIds.IID_ISimpleAudioVolume, ppv), "GetService(volume)")
-                ComPtr(ppv.value).also(acquired::add)
-
                 HResults.check(audioClient.call(Vt.AC_GET_SERVICE, WasapiIds.IID_IAudioStreamVolume, ppv), "GetService(streamVolume)")
                 val streamVolume = ComPtr(ppv.value).also(acquired::add)
                 val channels = channelCount(streamVolume)
-                val levels = Memory(4L * channels).apply {
-                    write(0, FloatArray(channels) { WasapiConst.STREAM_HEADROOM }, 0, channels)
-                }
-                HResults.check(streamVolume.call(Vt.STV_SET_ALL_VOLUMES, channels, levels), "SetAllVolumes")
+                setStreamLevel(streamVolume, channels, 1f)
 
                 HResults.check(audioClient.call(Vt.AC_GET_MIX_FORMAT, ppv), "GetMixFormat")
                 val mixPtr = ppv.value
@@ -163,7 +166,7 @@ internal class WasapiClient private constructor(
                 }
 
                 val blockAlign = (wfx[12].toInt() and 0xFF) or ((wfx[13].toInt() and 0xFF) shl 8)
-                return WasapiClient(acquired, blockAlign, frames.value, format.sampleRateHz, mix)
+                return WasapiClient(acquired, channels, blockAlign, frames.value, format.sampleRateHz, mix)
             } catch (e: Throwable) {
                 acquired.asReversed().forEach { runCatching { it.Release() } }
                 throw e

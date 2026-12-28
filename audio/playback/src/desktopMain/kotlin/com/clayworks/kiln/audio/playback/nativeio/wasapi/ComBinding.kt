@@ -5,8 +5,8 @@
 // AddRef, Release). Slot indices, GUIDs, HRESULTs and flags verified against Windows SDK 10.0.22621
 // headers. Exercised on Cortex (2026-09-24) by the device tests: WasapiFormatProbeTest covers the
 // enumerator, GetDefaultAudioEndpoint, Activate, Initialize and GetMixFormat; WasapiDeviceTest
-// covers GetBufferSize, GetService (render client + session volume), GetCurrentPadding,
-// GetBuffer/ReleaseBuffer, Start/Stop/Reset and SetMasterVolume (read back through the session).
+// covers GetBufferSize, GetService (render client + stream volume), GetCurrentPadding,
+// GetBuffer/ReleaseBuffer, Start/Stop/Reset and SetAllVolumes (read back with GetAllVolumes).
 
 package com.clayworks.kiln.audio.playback.nativeio.wasapi
 
@@ -25,7 +25,6 @@ internal object WasapiIds {
     val IID_IMMDeviceEnumerator = Guid.GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
     val IID_IAudioClient = Guid.GUID("{1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}")
     val IID_IAudioRenderClient = Guid.GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
-    val IID_ISimpleAudioVolume = Guid.GUID("{87CE5498-68D6-44E5-9215-6DA47EF883D8}")
     val IID_IAudioStreamVolume = Guid.GUID("{93014887-242D-4068-8A15-CF5E93B90FE3}")
 }
 
@@ -49,9 +48,6 @@ internal object Vt {
     // IAudioRenderClient (audioclient.h): GetBuffer=3, ReleaseBuffer=4
     const val RC_GET_BUFFER = 3
     const val RC_RELEASE_BUFFER = 4
-    // ISimpleAudioVolume (audioclient.h): SetMasterVolume=3, GetMasterVolume=4
-    const val SAV_SET_MASTER_VOLUME = 3
-    const val SAV_GET_MASTER_VOLUME = 4
     // IAudioStreamVolume (audioclient.h): GetChannelCount=3, SetChannelVolume=4,
     // GetChannelVolume=5, SetAllVolumes=6, GetAllVolumes=7
     const val STV_GET_CHANNEL_COUNT = 3

@@ -51,7 +51,7 @@ internal interface PcmOutputLine : AutoCloseable {
     /** Duration of audio written but not yet played. */
     fun queuedNanos(): Long
 
-    /** 0.0..1.0; implementations clamp. */
+    /** Kiln's own volume, 0.0..1.0; implementations clamp. A freshly opened line is at 1.0. */
     fun setVolume(linear: Float)
 
     /**

@@ -147,8 +147,6 @@ internal class JavaSoundPlayerImpl(
     private var generation: Long = 0L
     private var mode: Mode = Mode.IDLE
     private var lastTickedMs: Long = 0L
-    // A volume or mute change that no line has taken yet (nothing open, or the device refused it).
-    private var volumePending: Boolean = false
     // Where a lost output device cut the current song off, for the next play(). 0 otherwise.
     private var resumeAtMs: Long = 0L
     // Public release single-flight: the first caller flips releaseRequested + sends Release; ALL
@@ -453,13 +451,9 @@ internal class JavaSoundPlayerImpl(
         val ps = CoroutineScope(decodeDispatcher + SupervisorJob())
         producerScope = ps
         frameChan = stream.frames.produceIn(ps)
-        // Re-apply the player volume only when it's non-default (final review I1) or a change is
-        // still pending. Under WASAPI the line volume is Kiln's per-app session volume (its Volume
-        // Mixer slider, which Windows keeps), so applying the default on every open would undo the
-        // user's mixer level. But an unmute made while stopped has to get through, or Windows' kept
-        // session volume stays at zero (codex, PR #42). A fresh Java Sound line starts at unity.
+        // A fresh line starts at full level, so only a lowered or muted volume needs applying.
         val v = _volume.value
-        if (v.linear != 1.0f || v.muted || volumePending) applyGain()
+        if (v.linear != 1.0f || v.muted) applyGain()
         if (autoPlay) {
             // A failed start() (output device vanished, line refuses to start) must NOT be swallowed
             // into Ready(isPlaying=true) on a dead line (codex round 4) — tear down + surface Error.
@@ -709,14 +703,12 @@ internal class JavaSoundPlayerImpl(
     // ----- helpers carried over from the pre-actor impl (unchanged behaviour) -----
 
     private fun applyGain() {
-        volumePending = true
         val l = line ?: return
         val v = _volume.value
-        // WASAPI SetMasterVolume can throw on an invalidated device. Don't let that kill the actor;
+        // WASAPI SetAllVolumes can throw on an invalidated device. Don't let that kill the actor;
         // a dead device surfaces on the next write or open.
         try {
             l.setVolume(if (v.muted) 0f else v.linear)
-            volumePending = false
         } catch (e: Exception) {
             log.w(e) { "setVolume failed on the output line" }
         }

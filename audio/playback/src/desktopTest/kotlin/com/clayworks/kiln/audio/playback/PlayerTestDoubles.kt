@@ -86,7 +86,7 @@ internal class FreshStreamDecoder : Decoder {
  * [queued] and [bufferNanos] drive the actor's EOF-tail park. [writeFailure], when set, is
  * thrown from write() (a device dying mid-stream). [startFailure], [queuedFailure],
  * [volumeFailure], and [flushFailure] likewise make start(), queuedNanos(), setVolume(), and
- * flush() throw (WASAPI's Start / GetCurrentPadding / SetMasterVolume / Stop+Reset on an
+ * flush() throw (WASAPI's Start / GetCurrentPadding / SetAllVolumes / Stop+Reset on an
  * invalidated device).
  */
 internal class FakeOutputLine(

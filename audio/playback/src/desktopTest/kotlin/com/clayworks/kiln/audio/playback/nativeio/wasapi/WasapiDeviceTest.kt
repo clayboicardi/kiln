@@ -4,9 +4,10 @@
 // production. Output is silence.
 //
 // Beyond the probe's enumerator/Activate/Initialize/GetMixFormat, this exercises GetBufferSize,
-// GetService (render client + session volume), GetCurrentPadding, GetBuffer/ReleaseBuffer,
-// Start/Stop/Reset and SetMasterVolume, the last read back through a second stream in the same
-// session so a mis-passed float argument can't pass as a bare S_OK.
+// GetService (render client + stream volume), GetCurrentPadding, GetBuffer/ReleaseBuffer,
+// Start/Stop/Reset, GetChannelCount and SetAllVolumes, the last read back with GetAllVolumes. The
+// session volume (the user's Volume Mixer slider) is read through a second stream in the same
+// session, to check that Kiln leaves it alone.
 
 package com.clayworks.kiln.audio.playback.nativeio.wasapi
 
@@ -15,6 +16,7 @@ import com.clayworks.kiln.audio.dsp.SampleFormat
 import com.clayworks.kiln.audio.playback.output.OutputLineException
 import com.clayworks.kiln.audio.playback.output.WasapiOutputLine
 import com.sun.jna.Memory
+import com.sun.jna.platform.win32.Guid
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.WTypes
 import com.sun.jna.ptr.FloatByReference
@@ -115,19 +117,28 @@ class WasapiDeviceTest {
     }
 
     @Test
-    fun `setVolume reaches the session volume`() {
+    fun `Kiln's volume acts on its own stream and never moves the Volume Mixer slider`() {
         WasapiTestGate.requireRenderEndpoint()
         onAudioThread {
-            WasapiOutputLine.open(fmt(48_000, 16)).use { line ->
-                val original = sessionMasterVolume() // Windows persists per-app session volume; put it back
-                try {
-                    line.setVolume(0.25f)
-                    assertEquals(0.25f, sessionMasterVolume(), 1e-4f)
-                    line.setVolume(1f)
-                    assertEquals(1f, sessionMasterVolume(), 1e-4f)
-                } finally {
-                    line.setVolume(original)
+            val slider = sessionMasterVolume()
+            fun open() = WasapiClient.open(fmt(48_000, 16), WaveFormatExtensible.encode(48_000, 2, 16, 16), 200)
+            val first = open()
+            try {
+                for (level in listOf(0.25f, 1f, 0f)) { // ends muted
+                    first.setVolume(level)
+                    val levels = first.streamLevels()
+                    assertTrue(levels.isNotEmpty() && levels.all { it == level * WasapiConst.STREAM_HEADROOM }, "$level: $levels")
+                    assertEquals(slider, sessionMasterVolume(), "the Volume Mixer slider belongs to the user")
                 }
+            } finally {
+                first.close()
+            }
+            // Windows keeps the slider for the next stream, on every device. A mute must not be kept with it.
+            val next = open()
+            try {
+                assertTrue(next.streamLevels().all { it == WasapiConst.STREAM_HEADROOM }, "a new stream starts at full level")
+            } finally {
+                next.close()
             }
         }
     }
@@ -181,13 +192,19 @@ class WasapiDeviceTest {
                 ),
                 "Initialize",
             )
-            HResults.check(client.call(Vt.AC_GET_SERVICE, WasapiIds.IID_ISimpleAudioVolume, ppv), "GetService(volume)")
+            HResults.check(client.call(Vt.AC_GET_SERVICE, IID_ISimpleAudioVolume, ppv), "GetService(volume)")
             val volume = ComPtr(ppv.value).also(acquired::add)
             val level = FloatByReference()
-            HResults.check(volume.call(Vt.SAV_GET_MASTER_VOLUME, level), "GetMasterVolume")
+            HResults.check(volume.call(SAV_GET_MASTER_VOLUME, level), "GetMasterVolume")
             return level.value
         } finally {
             acquired.asReversed().forEach { it.Release() }
         }
+    }
+
+    // ISimpleAudioVolume (audioclient.h). Test-only: Kiln itself never touches the session volume.
+    private companion object {
+        val IID_ISimpleAudioVolume = Guid.GUID("{87CE5498-68D6-44E5-9215-6DA47EF883D8}")
+        const val SAV_GET_MASTER_VOLUME = 4
     }
 }
