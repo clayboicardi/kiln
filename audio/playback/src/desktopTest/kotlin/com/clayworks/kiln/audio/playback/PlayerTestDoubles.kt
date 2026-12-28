@@ -169,7 +169,7 @@ internal class FakeOutputLine(
         sourceRateHz = sourceFormat.sampleRateHz,
         sourceBitDepth = sourceFormat.bitDepth,
     )
-    override fun interrupt(discard: Boolean) {
+    override fun interrupt() {
         interrupts++
         interrupted = true
     }

@@ -1,5 +1,5 @@
 // JavaSoundOutputLine: the Java Sound fallback line. Durations come from the line's own frame
-// size and rate; interrupt() keeps the pre-#37 stop()+flush() seam.
+// size and rate, and interrupt() keeps what's buffered.
 
 package com.clayworks.kiln.audio.playback.output
 
@@ -35,13 +35,11 @@ class JavaSoundOutputLineTest {
     }
 
     @Test
-    fun `interrupt with discard stops and flushes, without discard only stops`() {
+    fun `interrupt stops the line and keeps its buffered audio`() {
+        // Next on the last song interrupts too, and that song plays on (codex, PR #42).
         val sdl = FakeSourceDataLine()
-        val line = JavaSoundOutputLine(sdl, fmt)
-        line.interrupt(discard = false)
+        JavaSoundOutputLine(sdl, fmt).interrupt()
         assertEquals(listOf("stop"), sdl.calls)
-        line.interrupt(discard = true)
-        assertEquals(listOf("stop", "stop", "flush"), sdl.calls)
     }
 
     @Test

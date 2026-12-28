@@ -101,7 +101,7 @@ class WasapiDeviceTest {
         val pending = audioThread.submit(Callable { line.write(twoSeconds, 0, twoSeconds.size) })
         Thread.sleep(400)
         val t0 = System.nanoTime()
-        line.interrupt(discard = true) // from the test thread, like pause()/skip()
+        line.interrupt() // from the test thread, like pause()/skip()
         val written = await(pending, 2)
         val ms = (System.nanoTime() - t0) / 1_000_000
         println("INTERRUPT: blocked write returned $ms ms after interrupt(), $written of ${twoSeconds.size} bytes written")

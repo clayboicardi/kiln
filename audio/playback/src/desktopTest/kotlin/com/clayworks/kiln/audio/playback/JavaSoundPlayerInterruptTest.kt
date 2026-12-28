@@ -110,7 +110,7 @@ class JavaSoundPlayerInterruptTest {
         val line = WasapiOutputLine(port, fmt)
         val player = player(line)
         player.startAndBlockInFirstFrame()
-        line.interrupt(discard = true) // no command waiting: it was handled already
+        line.interrupt() // no command waiting: it was handled already
         playOut(1_200)
         assertNothingLost()
     }
@@ -122,8 +122,8 @@ class JavaSoundPlayerInterruptTest {
         var handledDuringInterrupt = false
         val real = WasapiOutputLine(port, fmt)
         val line = object : PcmOutputLine by real {
-            override fun interrupt(discard: Boolean) {
-                real.interrupt(discard)
+            override fun interrupt() {
+                real.interrupt()
                 val deadline = System.nanoTime() + 2_000_000_000L
                 while (player.state.value != PlayerState.Ready(isPlaying = false) && System.nanoTime() < deadline) Thread.onSpinWait()
                 handledDuringInterrupt = player.state.value == PlayerState.Ready(isPlaying = false)
@@ -150,7 +150,7 @@ class JavaSoundPlayerInterruptTest {
         val player = player(line)
         player.startAndBlockInFirstFrame()
         onRearm = { runBlocking { player.stop() } }
-        real.interrupt(discard = true) // cuts the write short, so the actor re-arms for the rest
+        real.interrupt() // cuts the write short, so the actor re-arms for the rest
         withTimeout(2_000) { player.state.first { it == PlayerState.Idle } }
         assertEquals(1, port.calls.count { it == "close" })
     }

@@ -103,8 +103,7 @@ internal class WasapiOutputLine(
         sourceBitDepth = sourceFormat.bitDepth,
     )
 
-    override fun interrupt(discard: Boolean) {
-        // Nothing to discard here: that would take device calls, which belong to the actor's thread.
+    override fun interrupt() {
         interrupted = true
         writer?.let(LockSupport::unpark)
     }

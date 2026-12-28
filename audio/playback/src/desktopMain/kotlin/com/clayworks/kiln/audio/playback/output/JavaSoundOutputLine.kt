@@ -1,7 +1,7 @@
 // JavaSoundOutputLine: PcmOutputLine over javax.sound's SourceDataLine. Since #37 this is the
 // FALLBACK engine, used only when WASAPI can't initialize (and on Windows it's 16-bit-only; see
-// CLAUDE.md). Behavior matches the pre-#37 player: 100 ms buffer, MASTER_GAIN volume, and
-// interrupt() = stop() (+ flush() when discarding).
+// CLAUDE.md). It keeps the pre-#37 player's 100 ms buffer and MASTER_GAIN volume. interrupt() is
+// stop(), which makes a blocked write return and keeps what's buffered.
 
 package com.clayworks.kiln.audio.playback.output
 
@@ -54,10 +54,9 @@ internal class JavaSoundOutputLine(
         sourceBitDepth = sourceFormat.bitDepth,
     )
 
-    override fun interrupt(discard: Boolean) {
-        // SourceDataLine.stop()/flush() are thread-safe and make a blocked write() return.
+    override fun interrupt() {
+        // SourceDataLine.stop() is thread-safe and makes a blocked write() return.
         runCatching { line.stop() }
-        if (discard) runCatching { line.flush() }
     }
 
     override fun close() {

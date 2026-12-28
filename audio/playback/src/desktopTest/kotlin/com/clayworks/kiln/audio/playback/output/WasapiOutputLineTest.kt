@@ -46,7 +46,7 @@ class WasapiOutputLineTest {
         val t = thread { result = line.write(ByteArray(1_600), 0, 1_600) }
         Thread.sleep(60)
         val t0 = System.nanoTime()
-        line.interrupt(discard = false)
+        line.interrupt()
         t.join(2_000)
         val ms = (System.nanoTime() - t0) / 1_000_000
         assertFalse(t.isAlive)
@@ -80,7 +80,7 @@ class WasapiOutputLineTest {
     fun `start after an interrupt re-arms writes`() {
         val port = FakeRenderPort()
         val line = WasapiOutputLine(port, fmt)
-        line.interrupt(discard = true)
+        line.interrupt()
         assertEquals(0, line.write(ByteArray(40), 0, 40))
         line.start()
         assertEquals(40, line.write(ByteArray(40), 0, 40))
@@ -90,7 +90,7 @@ class WasapiOutputLineTest {
     fun `flush after an interrupt re-arms writes`() {
         val port = FakeRenderPort()
         val line = WasapiOutputLine(port, fmt)
-        line.interrupt(discard = true)
+        line.interrupt()
         assertEquals(0, line.write(ByteArray(40), 0, 40))
         line.flush()
         assertEquals(40, line.write(ByteArray(40), 0, 40))

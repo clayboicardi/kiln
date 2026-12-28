@@ -65,11 +65,12 @@ internal interface PcmOutputLine : AutoCloseable {
 
     /**
      * Cross-thread: make a blocked [write] return promptly. Writes may take nothing after it, until
-     * start() or flush(). [discard] = the caller is changing tracks or tearing down (buffered audio
-     * may be dropped); false = pause. It can land after the actor has handled the command it came
-     * with, so the actor writes the rest of a short write itself, calling start() first.
+     * start() or flush(). It KEEPS the buffered audio: the caller can't know whether its command
+     * will change the song (Next on the last one doesn't), so dropping audio is the actor's call,
+     * through flush() or close(). It can land after the actor has handled the command it came with,
+     * so the actor writes the rest of a short write itself, calling start() first.
      */
-    fun interrupt(discard: Boolean)
+    fun interrupt()
 
     /** Idempotent. */
     override fun close()

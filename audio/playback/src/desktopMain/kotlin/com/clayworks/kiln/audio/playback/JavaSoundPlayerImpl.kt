@@ -190,19 +190,18 @@ internal class JavaSoundPlayerImpl(
      * The write-interrupt seam: queue [cmd], then make a blocked write return so the actor gets to it.
      * In that order. Interrupted first, the actor can wake to an empty queue and carry on playing. The
      * line is read before the send, so a late interrupt can't land on the next song's line.
-     * [discard] lets the line drop its buffered audio; pause keeps it, to resume without a gap.
      */
-    private fun sendAndInterrupt(cmd: PlayerCommand, discard: Boolean = true) {
+    private fun sendAndInterrupt(cmd: PlayerCommand) {
         val l = line
         commands.trySend(cmd)
-        runCatching { l?.interrupt(discard) }
+        runCatching { l?.interrupt() }
     }
 
     // ---------- PlatformPlayer: every op posts a command (non-blocking) ----------
     override suspend fun loadQueue(items: List<MediaItem>, startIndex: Int, autoPlay: Boolean) =
         sendAndInterrupt(PlayerCommand.LoadQueue(items, startIndex, autoPlay))
     override suspend fun play() { commands.trySend(PlayerCommand.Play) }
-    override suspend fun pause() = sendAndInterrupt(PlayerCommand.Pause, discard = false)
+    override suspend fun pause() = sendAndInterrupt(PlayerCommand.Pause)
     override suspend fun stop() = sendAndInterrupt(PlayerCommand.Stop)
     override suspend fun seekTo(positionMs: Long) { commands.trySend(PlayerCommand.SeekTo(positionMs)) }
     override suspend fun skipToNext() = sendAndInterrupt(PlayerCommand.SkipToNext)
