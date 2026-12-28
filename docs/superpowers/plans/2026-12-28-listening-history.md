@@ -35,7 +35,7 @@
 1. **A song with no known length** (duration missing or 0): it must not count as heard after one second. Pinned in Task 1.
 2. **Phone volume at zero, or Kiln muted:** the song moves but nothing is heard, so time heard doesn't grow. Pinned in Tasks 2 and 4.
 3. **Pressing play on earbuds after a long pause with the app closed:** sound comes out and the listen is recorded. Pinned in Task 5, checked on the phone in Task 8.
-4. **Deleting history while a song from it is still playing:** it stays deleted and isn't counted when it ends, and the next song records normally. Pinned in Tasks 1 and 11.
+4. **Deleting history while a song from it is still playing:** it stays deleted and isn't counted when it ends, and the next song records normally. Pinned in Tasks 1, 3 and 11.
 5. **The weekly export folder is gone, or history is deleted after a weekly export:** the listener sees an error, and the weekly file doesn't keep what they deleted. Pinned in Tasks 10 and 11.
 
 ## Decisions this plan adds to the spec
@@ -73,12 +73,12 @@
 
 **Files:**
 - Create: `data/library/src/commonMain/sqldelight/com/clayworks/kiln/data/library/db/migrations/4.sqm`, `data/library/src/commonMain/sqldelight/databases/5.db` (generated)
-- Create: `…/library/history/PlayOrigin.kt`, `Listen.kt`, `ListenStore.kt`, `ListeningHistoryStore.kt`
+- Create: `…/library/history/PlayOrigin.kt`, `Listen.kt`, `DeviceId.kt`, `ListenStore.kt`, `ListeningHistoryStore.kt`
 - Modify: `…/db/listening_history.sq` (rewrite; its current queries have no callers), `…/library/source/MediaItem.kt`
-- Test: `data/library/src/commonTest/…/library/history/ListenTest.kt`, `data/library/src/desktopTest/…/library/history/ListeningHistoryStoreTest.kt`, `HistoryMigrationTest.kt`
+- Test: `data/library/src/commonTest/…/library/history/ListenTest.kt`, `data/library/src/desktopTest/…/library/history/ListeningHistoryStoreTest.kt`, `DeviceIdTest.kt`, `HistoryMigrationTest.kt`
 
 **Interfaces:**
-- Consumes: `DatabaseWriter.write`, `trackQueries.markPlayed(playedAtMs, id)`, `trackQueries.markSkipped(id)`, `settingsQueries.selectByKey/upsert`.
+- Consumes: `DatabaseWriter.write`, `trackQueries.markPlayed(playedAtMs, id)`, `trackQueries.markSkipped(id)`.
 - Produces, in package `com.clayworks.kiln.library.history`:
 
 ```kotlin
@@ -107,10 +107,16 @@ interface ListenStore {
     /** Inserts when [rowId] is null, otherwise updates that open row. Returns the row id. */
     suspend fun save(rowId: Long?, listen: Listen): Long
 }
-class ListeningHistoryStore(db: KilnDatabase, writer: DatabaseWriter) : ListenStore
+/** Random, made once per install. Kept in a file, not in the database: see below. */
+@JvmInline value class DeviceId(val value: String)
+fun loadDeviceId(file: java.io.File): DeviceId   // reads it, or makes one and writes it
+
+class ListeningHistoryStore(db: KilnDatabase, writer: DatabaseWriter, deviceId: DeviceId) : ListenStore
 ```
 
 `MediaItem` gains a last property, `val origin: PlayOrigin = PlayOrigin.Unknown`.
+
+The device id can't live in the database. A phone-to-phone copy carries the whole database, so both phones would then record under one id and overwrite each other's weekly export. Android keeps it in `context.noBackupFilesDir/device-id`, which no backup or transfer ever copies; desktop keeps it in `device-id` next to the database. Copied rows keep the id they were recorded under.
 
 - [ ] **Step 1: Write `ListenTest`**
 
@@ -138,12 +144,12 @@ class ListeningHistoryStore(db: KilnDatabase, writer: DatabaseWriter) : ListenSt
 | `a closed row never changes` | a second save with the same id changes neither the row nor the counters |
 | `a deleted open row stays deleted` | delete the row, close it: no rows, counters 0 |
 | `closeInterrupted closes and counts` | open row, 100 s of 180 s heard: `end_cause = 'interrupted'`, `ended_at_ms = played_at_ms + 100_000`, `play_count = 1` |
-| `device id is made once` | two store instances on one database write the same non-blank `device_id`, also found in settings under `history_device_id` |
+| `rows keep the id they were recorded under` | save a row with id `old`; a store with id `new` closes it and saves another: the first row still says `old`, the second says `new` |
 | `finding open rows uses the index` | `EXPLAIN QUERY PLAN` for `selectOpen` mentions `history_open` |
 
-- [ ] **Step 3: Write `HistoryMigrationTest`**: copy `src/commonMain/sqldelight/databases/4.db` to a temp file, open it without a schema, insert an artist and a track, run `KilnDatabase.Schema.migrate(driver, 4, 5)`. Assert the track is still there and `ListeningHistoryStore.save(null, …)` works.
+- [ ] **Step 3: Write `DeviceIdTest`:** no file makes one and writes it; loading again gives the same id; a blank file is replaced; a file that can't be written still gives an id and doesn't throw. Write **`HistoryMigrationTest`**: copy `src/commonMain/sqldelight/databases/4.db` to a temp file, open it without a schema, insert an artist and a track, run `KilnDatabase.Schema.migrate(driver, 4, 5)`. Assert the track is still there and `ListeningHistoryStore.save(null, …)` works.
 
-- [ ] **Step 4: Run them.** `.\gradlew :data:library:desktopTest --tests "*history*"`. Expected: compile failure, types missing.
+- [ ] **Step 4: Run them.** `.\gradlew :data:library:desktopTest --tests "*library.history*"`. Expected: compile failure, types missing.
 
 - [ ] **Step 5: Write the schema.** `4.sqm` is `DROP TABLE listening_history;` followed by exactly this, and `listening_history.sq` starts with the same statements:
 
@@ -299,15 +305,16 @@ class ListenRecorder(
     newQueueKey: () -> String = { java.util.UUID.randomUUID().toString() },
 ) : PlaybackEventSink {
     fun start(scope: CoroutineScope)
-    /** Returns once everything reported so far is saved. */
-    suspend fun flush()
+    /** Runs [block] after everything reported so far is saved and before anything reported later. */
+    suspend fun runInOrder(block: suspend () -> Unit)
+    suspend fun flush() = runInOrder { }
 }
 // SettingsRepository, stored as "record_history", default true
 val recordHistory: Flow<Boolean>
 suspend fun setRecordHistory(enabled: Boolean)
 ```
 
-`report` stamps the `Moment` on the caller's thread and puts it on one unlimited channel with a single reader. It asks for `output()` only on `SongChanged` and `PlayIntent`; that call isn't free on Android, and `Progress` arrives four times a second. The reader first runs `closeInterrupted()`, then reads the setting, then takes events. Setting changes go through the same channel.
+`report` stamps the `Moment` on the caller's thread and puts it on one unlimited channel with a single reader. It asks for `output()` only on `SongChanged` and `PlayIntent`; that call isn't free on Android, and `Progress` arrives four times a second. The reader first runs `closeInterrupted()`, then reads the setting, then takes events. Setting changes go through the same channel, and so does `runInOrder`: Task 11 deletes through it. Otherwise a song whose opening event is still waiting behind a library scan would be written back just after its history was deleted.
 
 - [ ] **Step 1: Write `ListenRecorderTest`** (`runTest`, a `FakeListenStore` that records calls)
 
@@ -320,6 +327,8 @@ suspend fun setRecordHistory(enabled: Boolean)
 | `turning it off closes the open row` | last save has end cause stopped |
 | `report never waits` | the store hangs forever; 10 000 reports return |
 | `flush waits for earlier events` | after `flush`, the last reported event is in the store |
+| `runInOrder keeps the order` | hold the first save; report song A, call `runInOrder`, report song B, let go: the store sees A opened, then the block, then B opened |
+| `a failing block doesn't stop recording` | the caller gets the exception; the next event is saved |
 
 Add to `SettingsRepositoryImplTest`: `recordHistory` is true by default and reads back false after `setRecordHistory(false)`.
 
@@ -422,7 +431,7 @@ abstract class PlayerHistoryScenarios { abstract fun newHarness(): PlayerHarness
 
 - [ ] **Step 4: Run.** `.\gradlew :audio:playback:testAndroidHostTest --tests "*history*"`. Expected: compile failure.
 - [ ] **Step 5: Implement.** In `loadQueue`, when nothing resolves, call `exo.clearMediaItems()`, then `exo.stop()`, then publish the empty queue, so the transition callback can't overwrite its index. Today the old song keeps playing under an empty queue. Also set `MediaMetadata.title` on each item, since Task 5's notification needs it; artist and art come from the file's own tags. On API 33+ `AndroidListenEnvironment` asks `getAudioDevicesForAttributes` for media usage, below that `getDevices(GET_DEVICES_OUTPUTS)`.
-- [ ] **Step 6: Wire it.** The graph provides one `ListeningHistoryStore`, one `ListenRecorder`, and passes the recorder to the player. `KilnApplication.onCreate` calls `graph.listenRecorder.start(appScope)` right after `graph.player`.
+- [ ] **Step 6: Wire it.** The graph provides one `DeviceId` from `noBackupFilesDir` (exposed as `abstract val deviceId`; `AndroidAppGraphTest` checks that file holds it, which is what keeps it out of transfers), one `ListeningHistoryStore`, one `ListenRecorder`, and passes the recorder to the player. `KilnApplication.onCreate` calls `graph.listenRecorder.start(appScope)` right after `graph.player`.
 - [ ] **Step 7: Run Step 4 again** plus `Media3ExoPlayerImplTest` (its players now take `PlaybackEventSink.None`) and `AndroidAppGraphTest`. Expected: PASS. Full build. Commit the nothing-resolves fix on its own, then the reporting.
 
 ---
@@ -480,7 +489,7 @@ Add to `AndroidAppGraphTest`: `graph.mediaSession.player` is the player behind `
 <data-extraction-rules><cloud-backup><exclude domain="database" path="."/></cloud-backup></data-extraction-rules>
 <!-- xml/backup_rules.xml, Android 6 to 8.1 -->
 <full-backup-content><exclude domain="database" path="."/></full-backup-content>
-<!-- xml-v28/backup_rules.xml, Android 9 to 11. An include leaves everything else out; Kiln keeps nothing else. -->
+<!-- xml-v28/backup_rules.xml, Android 9 to 11. An include leaves everything else out; Kiln has nothing else to copy. -->
 <full-backup-content><include domain="database" path="." requireFlags="deviceToDeviceTransfer"/></full-backup-content>
 ```
 
@@ -527,7 +536,7 @@ Positions come from a new actor field, `lastWrittenMs`: the end of the last fram
   - `a dead output closes the row`: `writeFailure` set at 10 s gives error, 10 s.
 - [ ] **Step 2: Write `ShutdownTest`:** with a player whose `release()` never returns, `closeDown` still flushes the recorder and returns within 2 s of virtual time.
 - [ ] **Step 3: Run.** `.\gradlew :audio:playback:desktopTest --tests "*DesktopHistoryTest*" :app-desktop:test`. Expected: compile failure.
-- [ ] **Step 4: Implement.** `closeDown` allows 1.5 s for `release()` and then 0.5 s for `flush()`. `Main.kt` runs it in `onCloseRequest` inside `runBlocking`, then exits, and starts the recorder on `appScope` before the window opens.
+- [ ] **Step 4: Implement.** `closeDown` allows 1.5 s for `release()` and then 0.5 s for `flush()`. The graph loads its `DeviceId` from the user data folder. `Main.kt` runs `closeDown` in `onCloseRequest` inside `runBlocking`, then exits, and starts the recorder on `appScope` before the window opens.
 - [ ] **Step 5: Run Step 3 again** plus the whole `:audio:playback:desktopTest`. Existing player tests take `PlaybackEventSink.None`. Expected: PASS, every existing actor test included. Full build. Commit `feat(player): desktop player reports listening history`.
 
 ---
@@ -612,20 +621,28 @@ JSON Lines, one object per line, so a cut-off file still reads up to the cut. La
 ### Task 10: Weekly export
 
 **Files:**
-- Create: `…/library/history/WeeklyExport.kt`; `SafExportFolder.kt` in `app-android/…/saf/`; `PathExportFolder.kt` in `app-desktop/…/desktop/`
+- Create: `…/library/history/WeeklyExport.kt`, `ExportFolder.kt`; `SafExportFolder.kt` in `app-android/…/saf/`; `PathExportFolder.kt` in `app-desktop/…/desktop/`
 - Modify: `SafFolderPicker.kt` (`rememberSafFolderPicker(writable: Boolean = false, onPicked)`, which keeps read and write access when writable), Settings files, both app entry points, both graphs
-- Test: `data/library/src/desktopTest/…/history/WeeklyExportTest.kt`, `app-desktop/src/test/…/PathExportFolderTest.kt`, `SettingsScreenTest.kt`
+- Test: `data/library/src/desktopTest/…/history/WeeklyExportTest.kt`, `ExportFolderTest.kt`, `app-desktop/src/test/…/PathExportFolderTest.kt`, `SettingsScreenTest.kt`
 
 **Interfaces:**
 - Consumes: `HistoryExporter`.
 - Produces:
 
 ```kotlin
-interface ExportFolder { suspend fun replace(fileName: String, write: (Appendable) -> Unit) }   // throws if it can't
+/** The four things a platform supplies. Any of them may throw. */
+interface ExportFolder {
+    suspend fun exists(name: String): Boolean
+    suspend fun write(name: String, write: (Appendable) -> Unit)   // creates or overwrites
+    suspend fun rename(from: String, to: String): Boolean
+    suspend fun delete(name: String)
+}
+/** Shared by both platforms. Throws if it can't finish. A complete export always survives. */
+suspend fun ExportFolder.replace(fileName: String, write: (Appendable) -> Unit)
 data class WeeklyExportStatus(val folder: String?, val lastExportMs: Long?, val lastError: String?)
 class WeeklyExport(
     db: KilnDatabase, writer: DatabaseWriter, exporter: HistoryExporter,
-    openFolder: (String) -> ExportFolder, nowMs: () -> Long = System::currentTimeMillis,
+    deviceId: DeviceId, openFolder: (String) -> ExportFolder, nowMs: () -> Long = System::currentTimeMillis,
 ) {
     val status: Flow<WeeklyExportStatus>
     suspend fun setFolder(folder: String?)   // a folder exports right away; null turns it off
@@ -634,11 +651,23 @@ class WeeklyExport(
 }
 ```
 
-The status lives in one settings row, `weekly_export`, as JSON. The file is `kiln-history-<first 8 characters of the device id>.jsonl`, so a phone and a desktop can share a synced folder without overwriting each other. `ExportFolder.replace` writes a temporary file first and swaps it in, so a failure never damages the last good export.
+The status lives in one settings row, `weekly_export`, as JSON. The file is `kiln-history-<first 8 characters of the device id>.jsonl`, so a phone and a desktop can share a synced folder without overwriting each other.
 
-- [ ] **Step 1: Write the tests.** `WeeklyExportTest` with a fake folder and clock: choosing a folder exports at once; not due at 6 days, due at 7; a missing folder sets `lastError`, keeps `lastExportMs`, doesn't throw, and is retried at the next `runIfDue`; a success clears the error; null folder does nothing; two device ids give two file names. `PathExportFolderTest`: replaces an existing file; if `write` throws, the old file is intact and no temporary file remains.
+`replace` never deletes the old export until the new one is in place:
+
+1. Clean up after an earlier failure: if `<name>.old` exists without `<name>`, rename it back. If both exist, delete `.old`.
+2. Write `<name>.new`, overwriting any leftover.
+3. If `<name>` exists, rename it to `.old`. If that fails, throw.
+4. Rename `.new` to `<name>`. If that fails, rename `.old` back and throw.
+5. Delete `.old`. If that fails, throw: the new export is in place, but `.old` may hold history the listener deleted, so it has to show as an error and be retried.
+
+- [ ] **Step 1: Write the tests.** `WeeklyExportTest` with a fake folder and clock: choosing a folder exports at once; not due at 6 days, due at 7; a missing folder sets `lastError`, keeps `lastExportMs`, doesn't throw, and is retried at the next `runIfDue`; a success clears the error; null folder does nothing; two device ids give two file names.
+
+  `ExportFolderTest` runs `replace` on an in-memory folder that already holds a good export, and fails one operation per run, once by throwing and once by `rename` returning false, for every operation in turn. After each failure a complete export, old or new, is there under `<name>` or `<name>.old`, and the next `replace` succeeds and leaves only `<name>` with the new content. A first export into an empty folder works too.
+
+  `PathExportFolderTest`: the four operations work on a real temporary folder, and `rename` returns false when the source is missing.
 - [ ] **Step 2: Run.** `.\gradlew :data:library:desktopTest --tests "*WeeklyExportTest*" :app-desktop:test`. Expected: compile failure.
-- [ ] **Step 3: Implement.** Both apps loop `runIfDue()` then `delay(6.hours)` on `appScope`. On SAF, delete the old document and rename the temporary one; if the rename fails, throw and leave the temporary file where it is.
+- [ ] **Step 3: Implement.** Both apps loop `runIfDue()` then `delay(6.hours)` on `appScope`. `SafExportFolder` and `PathExportFolder` hold no logic of their own beyond the four operations. A storage app that can't rename shows an error as soon as the folder is chosen, because choosing one exports at once.
 - [ ] **Step 4: Settings:** "Export every week", the folder, the last export date, any error, and the line "Pick a folder that syncs to another device. A copy that stays on this one is lost with it." Test that the error text shows.
 - [ ] **Step 5: Run again.** Expected: PASS. Full build. Commit.
 
@@ -649,17 +678,22 @@ The status lives in one settings row, `weekly_export`, as JSON. The file is `kil
 **Files:**
 - Create: `…/library/history/HistoryLog.kt`, `…/db/history_deletion.sq`, `migrations/5.sqm`, `databases/6.db` (generated)
 - Modify: `listening_history.sq`, `track.sq`, both graphs
-- Test: `data/library/src/desktopTest/…/history/HistoryLogTest.kt`, `HistoryMigrationTest.kt`
+- Test: `data/library/src/desktopTest/…/history/HistoryLogTest.kt`, `HistoryMigrationTest.kt`; `app-desktop/src/test/…/DeleteWhilePlayingTest.kt`
 
 **Interfaces:**
-- Consumes: `WeeklyExport.runNow()`.
+- Consumes: `WeeklyExport.runNow()`, `ListenRecorder.runInOrder`.
 - Produces:
 
 ```kotlin
 data class HistoryEntry(val id: Long, val title: String, val artist: String, val playedAtMs: Long, val utcOffsetMin: Int, val heardMs: Long, val completed: Boolean, val endCause: EndCause?)
 data class HistoryDay(val epochDay: Long, val listens: Int, val heardMs: Long)
 data class HistoryArtist(val artistId: Long, val name: String, val listens: Int, val heardMs: Long)
-class HistoryLog(db: KilnDatabase, writer: DatabaseWriter, io: CoroutineDispatcher, afterDelete: suspend () -> Unit, nowMs: () -> Long = System::currentTimeMillis) {
+class HistoryLog(
+    db: KilnDatabase, writer: DatabaseWriter, io: CoroutineDispatcher,
+    inOrder: suspend (suspend () -> Unit) -> Unit,   // ListenRecorder.runInOrder
+    afterDelete: suspend () -> Unit,                 // WeeklyExport.runNow
+    nowMs: () -> Long = System::currentTimeMillis,
+) {
     fun recent(limit: Long = 200): Flow<List<HistoryEntry>>
     fun days(): Flow<List<HistoryDay>>
     fun artists(): Flow<List<HistoryArtist>>
@@ -669,7 +703,7 @@ class HistoryLog(db: KilnDatabase, writer: DatabaseWriter, io: CoroutineDispatch
 }
 ```
 
-A day is the listener's local day when they listened: `(played_at_ms + utc_offset_min * 60000) / 86400000`. Each delete does three things in one transaction: removes the listens (an open one too), rebuilds the counters from what's left, and remembers what was deleted:
+A day is the listener's local day when they listened: `(played_at_ms + utc_offset_min * 60000) / 86400000`. Each delete runs inside `inOrder` and does three things in one transaction: removes the listens (an open one too), rebuilds the counters from what's left, and remembers what was deleted:
 
 ```sql
 CREATE TABLE history_deletion (
@@ -687,11 +721,13 @@ Step 4's merge will drop matching listens with `played_at_ms <= deleted_at_ms`, 
   - `deleting an artist` leaves others, and records the name, not the id.
   - `counters are rebuilt`: after a delete, `play_count`, `skip_count` and `last_played_ms` equal a fresh count of the remaining rows, null when none are left.
   - `deleting while it plays`: open a row through `ListeningHistoryStore`, `deleteEverything()`, close it: no rows, `play_count` 0. Then a new save inserts normally.
+  - `the delete runs inside inOrder`: with an `inOrder` that holds its block, nothing is deleted until it runs. `afterDelete` comes after `inOrder` returns, so a slow export never holds up recording.
   - `afterDelete runs once per delete`, and if it throws the delete still holds.
   - `recent` is newest first and includes the open row with `endCause` null.
   - Extend `HistoryMigrationTest`: `5.db` migrates to 6 with its listens intact.
-- [ ] **Step 2: Run.** `.\gradlew :data:library:desktopTest --tests "*History*"`. Expected: compile failure.
-- [ ] **Step 3: Implement** and generate `6.db` as in Task 1, Step 7. Rebuild only rows whose counters are set or that have listens. Both graphs pass `{ weeklyExport.runNow() }` as `afterDelete`.
+  - `DeleteWhilePlayingTest` joins the real store, `ListenRecorder` and `HistoryLog` on a temporary database. The writer thread is held busy, a song's opening event is reported, and `deleteEverything()` is called. When the writer is let go and the song ends, there are no rows and `play_count` is 0; the next song records.
+- [ ] **Step 2: Run.** `.\gradlew :data:library:desktopTest --tests "*History*" :app-desktop:test`. Expected: compile failure.
+- [ ] **Step 3: Implement** and generate `6.db` as in Task 1, Step 7. Rebuild only rows whose counters are set or that have listens. Both graphs pass `listenRecorder::runInOrder` and `{ weeklyExport.runNow() }`.
 - [ ] **Step 4: Run again.** Expected: PASS. Full build. Commit.
 
 ---
@@ -711,14 +747,14 @@ Three views: Recent, By day, By artist. Recent rows show title, artist, when, an
 
 - [ ] **Step 1: Write `HistoryScreenTest`:** each status text above appears for a matching entry; deleting a day calls back only after confirming, and not after cancelling; the same for an artist and for everything; an empty history says "Nothing recorded yet."
 - [ ] **Step 2: Run.** `.\gradlew :ui:components:desktopTest --tests "*HistoryScreenTest*"`. Expected: compile failure.
-- [ ] **Step 3: Implement** and wire both apps. Collect the flows only while the screen is open.
+- [ ] **Step 3: Implement** and wire both apps. Collect the flows only while the screen is open, but run deletes on `appScope`, so leaving the screen can't stop one before the weekly file is rewritten.
 - [ ] **Step 4: Run again.** Expected: PASS. Full build. Commit.
 
 ---
 
 ### Task 13: Check it for real, then PR B
 
-- [ ] **Step 1: On the Pixel 7 Pro and the desktop:** the screen matches what was played; export opens in a text editor with no paths in it; weekly export writes at once into a chosen folder; rename that folder and the error shows; delete one artist and both the screen and the weekly file lose them; delete everything while a song plays, let it finish, and it doesn't come back.
+- [ ] **Step 1: On the Pixel 7 Pro and the desktop:** the screen matches what was played; export opens in a text editor with no paths in it; weekly export writes at once into a chosen folder, and a second one a minute later (turn it off and on) replaces the file and leaves no `.old` or `.new`; rename that folder and the error shows; delete one artist and both the screen and the weekly file lose them; delete everything while a song plays, let it finish, and it doesn't come back.
 - [ ] **Step 2: Speed on the desktop,** on a copy of the database with 200 000 made-up listens added by a throwaway script that isn't committed. Skip through 20 songs and open the history screen: no stutter in sound or scrolling.
 - [ ] **Step 3: Docs.** Update `CLAUDE.md` status and gotchas, and mark step 1 done in the spec's §5.
 - [ ] **Step 4: Open PR B** with the results, without real history.
