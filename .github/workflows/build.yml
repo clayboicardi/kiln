@@ -69,7 +69,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run desktop tests
-        run: ./gradlew :data:library:desktopTest :audio:playback:desktopTest
+        run: ./gradlew :data:library:desktopTest :audio:dsp:desktopTest :audio:playback:desktopTest :ui:components:desktopTest :app-desktop:test
 
       - name: Build Desktop JAR
         run: ./gradlew :app-desktop:assemble
@@ -81,7 +81,10 @@ jobs:
           name: kiln-desktop-test-reports
           path: |
             data/library/build/reports/tests/desktopTest/**
+            audio/dsp/build/reports/tests/desktopTest/**
             audio/playback/build/reports/tests/desktopTest/**
+            ui/components/build/reports/tests/desktopTest/**
+            app-desktop/build/reports/tests/test/**
           if-no-files-found: ignore
 
       - name: Upload Desktop JAR
