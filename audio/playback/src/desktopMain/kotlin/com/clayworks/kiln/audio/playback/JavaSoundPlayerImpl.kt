@@ -439,8 +439,6 @@ internal class JavaSoundPlayerImpl(
                 _state.value = PlayerState.Error(error)
                 return OpenResult.TrackFailed(error)
             }
-            _positionMs.value = startAtMs
-            lastTickedMs = startAtMs
         }
         currentStream = stream
         currentPlayable = playable
@@ -475,6 +473,9 @@ internal class JavaSoundPlayerImpl(
             // A failed start() (output device vanished, line refuses to start) must NOT be swallowed
             // into Ready(isPlaying=true) on a dead line (codex round 4) — tear down + surface Error.
             try {
+        // Only now: a song that the output rejects shows 0:00, which is where its next play() starts.
+        _positionMs.value = startAtMs
+        lastTickedMs = startAtMs
                 sourceLine.start()
             } catch (e: Exception) {
                 teardownActivePlayback()

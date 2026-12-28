@@ -438,6 +438,27 @@ class JavaSoundPlayerActorTest {
         withTimeout(5_000) { player.awaitDrained() }
         assertEquals(0.5f, player.volume.value.linear)
     }
+    @Test
+    fun `a new output that rejects the song shows the start, which is where it would play from`() = runBlocking {
+        val r = Reopening("a")
+        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.loseOutputAt(42_000, ::frameAt)
+
+        r.openFailure = OutputLineException.FormatRejected(fmt, "rejected")
+        r.player.play()
+        r.drained()
+        assertTrue((r.player.state.value as PlayerState.Error).cause is PlayerError.OutputFormatUnsupported)
+        assertEquals(0L, r.player.positionMs.value)
+
+        r.openFailure = null
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(emptyList(), r.lastStream.seeks.toList())
+        assertEquals(0L, r.player.positionMs.value)
+    }
+
 
     // ----- Kiln's own volume and mute belong to the line, and every line starts at full level -----
 
