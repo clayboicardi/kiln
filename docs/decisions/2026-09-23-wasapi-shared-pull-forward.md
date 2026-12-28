@@ -41,3 +41,26 @@ Pull WASAPI forward, **sliced**:
 - **XT-Audio** (Java/.NET bindings): last push 2024-07-15, no releases, license unasserted. Rejected.
 - **miniaudio** (C, public domain / MIT-0): healthy, 0.11.25 released 2026-03-03, but it would need a native build in the repo. Kept as the fallback approach.
 - These findings are consistent with the 2026-05-23 research ([`2026-05-23-phase-2b-aaudio-wasapi-research.md`](2026-05-23-phase-2b-aaudio-wasapi-research.md)).
+
+## Addendum 2026-12-27: shared-mode streams play 2 dB down
+
+**What changed:** every shared-mode stream sets its own level to −2 dB (`WasapiConst.STREAM_HEADROOM`, through `IAudioStreamVolume`).
+
+**Why:** the Decision above calls shared mode lossless. That holds for the format conversion, but not for the whole path. Windows runs a limiter on its final mix, and it acts above about 0.985 of full scale. Most modern masters go past that, more so once resampling rebuilds the peaks between samples. Clay heard it as a light fuzz over a loud song.
+
+**Measured on Cortex** by recording Windows' mix (WASAPI loopback, 96 kHz) and comparing it with a soxr-resampled copy of the file, in half-second windows. "Distortion" is the worst window, 2–8 kHz, relative to the music:
+
+| Song | Level | Limiter squeezes by up to | Distortion |
+|---|---|---|---|
+| DNA. (Kendrick Lamar), 120–132 s | full | 0.8 dB | −28 dB |
+| DNA., same part | −2 dB | 0 | −96 dB |
+| The 27 Club (JPEGMAFIA), 200–209 s | full | 0.3 dB | −37 dB |
+| The 27 Club, same part, all CPU cores busy | −2 dB | 0 | −91 dB |
+
+No recording had a dropout or a timing slip.
+
+**Why 2 dB:** 82.7% of the 26,825 analyzed songs peak above 0.985. At −1.5 dB, 472 still would. At −2 dB, 39 would. A fixed level also keeps the loudness between songs as mastered, which a per-song level wouldn't.
+
+**Why `IAudioStreamVolume`:** Windows applies it in its float mix, before the limiter, so no precision is lost. It isn't the session volume, so the user's Volume Mixer slider doesn't move.
+
+**Not covered:** other apps playing at the same time can still push the mix into the limiter. The Java Sound fallback has no headroom. Exclusive mode (slice 2) bypasses the mix, so it shouldn't need any.
