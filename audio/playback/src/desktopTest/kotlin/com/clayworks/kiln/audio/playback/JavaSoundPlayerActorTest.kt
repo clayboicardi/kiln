@@ -42,41 +42,6 @@ class JavaSoundPlayerActorTest {
 
     private val fmt = DecodedAudioFormat(44_100, 16, 2, SampleFormat.PCM_S16_LE)
 
-    private class StubSettings : SettingsRepository {
-        override val themeMode: Flow<ThemeMode> = flowOf(ThemeMode.System)
-        override suspend fun setThemeMode(mode: ThemeMode) = Unit
-        override val scanOnLaunch: Flow<Boolean> = flowOf(false)
-        override suspend fun setScanOnLaunch(enabled: Boolean) = Unit
-        override val autoScanOnFolderAdd: Flow<Boolean> = flowOf(true)
-        override suspend fun setAutoScanOnFolderAdd(enabled: Boolean) = Unit
-        override val scanFolders: Flow<List<String>> = flowOf(emptyList())
-        override suspend fun setScanFolders(folders: List<String>) = Unit
-        override val replayGainMode: Flow<ReplayGainMode> = flowOf(ReplayGainMode.Off)
-        override suspend fun setReplayGainMode(mode: ReplayGainMode) = Unit
-        override val replayGainPreAmpDb: Flow<Double> = flowOf(0.0)
-        override suspend fun setReplayGainPreAmpDb(db: Double) = Unit
-    }
-
-    private class ResolvingSource(private val ids: Set<String>) : MusicSource {
-        override val id = SourceId("test")
-        override val displayName = "test"
-        override val capabilities: SourceCapabilities = LocalSourceCapabilities
-        override suspend fun search(query: String, limit: Int): Flow<SearchResult> = emptyFlow()
-        override suspend fun browse(scope: BrowseScope): Flow<MediaItem> = emptyFlow()
-        override suspend fun getPlayable(itemId: ItemId): Either<SourceError, Playable> =
-            if (itemId.value in ids) {
-                Either.Right(
-                    Playable(
-                        itemId = itemId, sourceId = id, uri = "file:///${itemId.value}.flac",
-                        codec = AudioCodec.FLAC, sampleRateHz = 44_100, bitDepth = 16, channels = 2,
-                        bitrateKbps = null, durationMs = 0L, replayGain = null,
-                    ),
-                )
-            } else {
-                Either.Left(SourceError.ItemNotFound(itemId))
-            }
-    }
-
     private fun item(id: String) = MediaItem(
         itemId = ItemId(id), sourceId = SourceId("test"), kind = MediaItem.Kind.Track,
         title = "Track $id", subtitle = null, durationMs = null, artUri = null, metadata = emptyMap(),

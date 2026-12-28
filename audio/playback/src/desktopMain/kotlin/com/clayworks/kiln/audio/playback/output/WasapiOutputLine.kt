@@ -100,7 +100,7 @@ internal class WasapiOutputLine(
     )
 
     override fun interrupt(discard: Boolean) {
-        // discard is irrelevant here: the actor always follows up with flush() or close().
+        // Nothing to discard here: that would take device calls, which belong to the actor's thread.
         interrupted = true
         writer?.let(LockSupport::unpark)
     }

@@ -18,7 +18,9 @@
 //
 // The ONLY cross-thread touch of the line is `PcmOutputLine.interrupt()` in loadQueue/pause/
 // stop/skip/release (the write-interrupt seam). It unblocks a stuck write() so the actor can
-// make progress; the actor remains the authority on all subsequent line state.
+// make progress; the actor remains the authority on all subsequent line state. The command is
+// queued first and the write interrupted second, and what an interrupted write left over is kept
+// (`unwritten`), so no order of the two threads can lose audio.
 
 package com.clayworks.kiln.audio.playback
 
@@ -66,6 +68,9 @@ import kotlinx.coroutines.withContext
 private val log = Logger.withTag("JavaSoundPlayer")
 
 private const val POSITION_TICK_MS = 250L
+
+/** Writes in a row that took nothing, with no command to explain it, before the output counts as dead. */
+private const val MAX_STALLED_WRITES = 3
 
 internal const val MAX_CONSECUTIVE_FAILURES = 3
 
@@ -132,6 +137,9 @@ internal class JavaSoundPlayerImpl(
 
     private enum class Direction { FORWARD, BACKWARD }
 
+    /** The rest of an already processed frame, from [offset]. */
+    private class Unwritten(val frame: AudioFrame, val offset: Int)
+
     private val scope = CoroutineScope(SupervisorJob())
     private val commands = Channel<PlayerCommand>(Channel.UNLIMITED)
 
@@ -143,6 +151,9 @@ internal class JavaSoundPlayerImpl(
     private var currentStream: DecodedStream? = null
     private var currentPlayable: Playable? = null
     private var frameChan: ReceiveChannel<AudioFrame>? = null
+    // What an interrupted write left over. Written before the next frame, unless the song changes or seeks.
+    private var unwritten: Unwritten? = null
+    private var stalledWrites: Int = 0
     private var producerScope: CoroutineScope? = null
     private var generation: Long = 0L
     private var mode: Mode = Mode.IDLE
@@ -170,25 +181,28 @@ internal class JavaSoundPlayerImpl(
         }
     }
 
-    // Write-interrupt seam for track-changing / teardown ops: `interrupt(discard = true)` makes a
-    // blocked write return and lets the line drop buffered audio. `pause()` uses `discard = false`
-    // to keep the buffer for a gapless resume.
-    private fun interruptAndFlushLine() {
-        runCatching { line?.interrupt(discard = true) }
+    /**
+     * The write-interrupt seam: queue [cmd], then make a blocked write return so the actor gets to it.
+     * In that order. Interrupted first, the actor can wake to an empty queue and carry on playing. The
+     * line is read before the send, so a late interrupt can't land on the next song's line.
+     * [discard] lets the line drop its buffered audio; pause keeps it, to resume without a gap.
+     */
+    private fun sendAndInterrupt(cmd: PlayerCommand, discard: Boolean = true) {
+        val l = line
+        commands.trySend(cmd)
+        runCatching { l?.interrupt(discard) }
     }
 
     // ---------- PlatformPlayer: every op posts a command (non-blocking) ----------
-    override suspend fun loadQueue(items: List<MediaItem>, startIndex: Int, autoPlay: Boolean) {
-        interruptAndFlushLine()
-        commands.trySend(PlayerCommand.LoadQueue(items, startIndex, autoPlay))
-    }
+    override suspend fun loadQueue(items: List<MediaItem>, startIndex: Int, autoPlay: Boolean) =
+        sendAndInterrupt(PlayerCommand.LoadQueue(items, startIndex, autoPlay))
     override suspend fun play() { commands.trySend(PlayerCommand.Play) }
-    override suspend fun pause() { runCatching { line?.interrupt(discard = false) }; commands.trySend(PlayerCommand.Pause) }
-    override suspend fun stop() { interruptAndFlushLine(); commands.trySend(PlayerCommand.Stop) }
+    override suspend fun pause() = sendAndInterrupt(PlayerCommand.Pause, discard = false)
+    override suspend fun stop() = sendAndInterrupt(PlayerCommand.Stop)
     override suspend fun seekTo(positionMs: Long) { commands.trySend(PlayerCommand.SeekTo(positionMs)) }
-    override suspend fun skipToNext() { interruptAndFlushLine(); commands.trySend(PlayerCommand.SkipToNext) }
-    override suspend fun skipToPrevious() { interruptAndFlushLine(); commands.trySend(PlayerCommand.SkipToPrevious) }
-    override suspend fun skipTo(queueIndex: Int) { interruptAndFlushLine(); commands.trySend(PlayerCommand.SkipTo(queueIndex)) }
+    override suspend fun skipToNext() = sendAndInterrupt(PlayerCommand.SkipToNext)
+    override suspend fun skipToPrevious() = sendAndInterrupt(PlayerCommand.SkipToPrevious)
+    override suspend fun skipTo(queueIndex: Int) = sendAndInterrupt(PlayerCommand.SkipTo(queueIndex))
     override suspend fun setRepeatMode(mode: RepeatMode) { commands.trySend(PlayerCommand.SetRepeat(mode)) }
     override suspend fun setShuffleMode(enabled: Boolean) { commands.trySend(PlayerCommand.SetShuffle(enabled)) }
     override suspend fun setVolume(linear: Float) { commands.trySend(PlayerCommand.SetVolume(linear)) }
@@ -197,10 +211,9 @@ internal class JavaSoundPlayerImpl(
     override fun removeAudioProcessor(processor: AudioProcessor) { commands.trySend(PlayerCommand.RemoveProcessor(processor)) }
     override suspend fun release() {
         if (releaseRequested.compareAndSet(false, true)) {
-            // Interrupt WITH discard (not the pause variant): unblock an in-flight write() so the actor
-            // can reach the Release command and tear down instead of hanging (gemini round 4).
-            interruptAndFlushLine()
-            commands.trySend(PlayerCommand.Release)
+            // The interrupt unblocks an in-flight write() so the actor can reach the Release command and
+            // tear down instead of hanging (gemini round 4).
+            sendAndInterrupt(PlayerCommand.Release)
         }
         releaseComplete.await()  // every caller returns only after the actor has torn down (codex)
     }
@@ -225,7 +238,10 @@ internal class JavaSoundPlayerImpl(
                     continue
                 }
                 val fc = frameChan
-                if (mode == Mode.PLAYING && fc != null) {
+                val rest = unwritten
+                if (mode == Mode.PLAYING && rest != null) {
+                    write(rest.frame, rest.offset)
+                } else if (mode == Mode.PLAYING && fc != null) {
                     select {
                         commands.onReceive { c -> handleCommandBatch(c) }
                         fc.onReceiveCatching { result -> onFrameResult(result) }
@@ -249,6 +265,7 @@ internal class JavaSoundPlayerImpl(
      * must not pause the new track — codex). Skip-spam therefore does N opens — bounded and correct.
      */
     private suspend fun handleCommandBatch(first: PlayerCommand) {
+        stalledWrites = 0 // the command explains a write that was cut short
         var c: PlayerCommand? = first
         while (c != null) {
             applyCommand(c)
@@ -320,10 +337,9 @@ internal class JavaSoundPlayerImpl(
 
     private suspend fun handleSkip(targetIndex: Int?, direction: Direction?) {
         if (targetIndex == null) {
-            // No target (Next on last track / Prev on first / invalid skipTo): the public skip method
-            // already fired the write-interrupt seam (line.interrupt), so re-arm the current track with
-            // start() instead of leaving the line interrupted while Ready(playing), silently dropping
-            // every frame (codex round 3).
+            // No target (Next on last track / Prev on first / invalid skipTo): the song plays on. The
+            // public skip method interrupts the line, so re-arm it (codex round 3). An interrupt that
+            // lands after this only cuts one write short, and write() re-arms the line for the rest.
             if (mode == Mode.PLAYING) runCatching { line?.start() }
             return
         }
@@ -346,6 +362,7 @@ internal class JavaSoundPlayerImpl(
         producerScope?.coroutineContext?.get(Job)?.cancelAndJoin()
         producerScope = null
         frameChan = null
+        unwritten = null
         try {
             withContext(decodeDispatcher) { stream.seekTo(positionMs.coerceAtLeast(0L)) }
         } catch (e: Throwable) {
@@ -555,18 +572,34 @@ internal class JavaSoundPlayerImpl(
             }
             return
         }
+        val processed = try {
+            _processors.value.fold(frame) { f, processor -> processor.process(f) }
+        } catch (e: Exception) {
+            failPlayback(e)
+            return
+        }
+        write(processed, offset = 0)
+    }
+
+    /**
+     * Write [frame] from [offset]. An interrupted write returns early; the rest goes to [unwritten], and
+     * the actor comes back for it once it has handled whatever command cut it short.
+     */
+    private suspend fun write(frame: AudioFrame, offset: Int) {
         val l = line ?: return
-        // Process + write inside a try: the actor is single-threaded and owns line lifecycle, so a
-        // throw here is a GENUINE fatal error (dead output line, or a misbehaving processor) — NOT a
-        // benign concurrent-close. Swallowing it would spin through the whole queue silently at 100%
-        // CPU (gemini-critical) or, for a processor throw, escape onFrameResult and kill the actor
-        // (codex). Mirror the pre-actor loop: tear down + surface PlayerState.Error.
         try {
-            var processed: AudioFrame = frame
-            for (processor in _processors.value) {
-                processed = processor.process(processed)
+            if (unwritten != null) l.start() // the interrupt that cut it short also disarmed the line
+            val written = l.write(frame.bytes, offset, frame.byteCount - offset)
+            val end = offset + written
+            if (end < frame.byteCount) {
+                // Without this, an output that takes nothing and reports nothing would spin here for good.
+                stalledWrites = if (written > 0) 0 else stalledWrites + 1
+                if (stalledWrites >= MAX_STALLED_WRITES) throw OutputLineException.DeviceProblem("the output stopped taking audio")
+                unwritten = Unwritten(frame, end)
+                return
             }
-            l.write(processed.bytes, 0, processed.byteCount)
+            unwritten = null
+            stalledWrites = 0
             // Position from the frame just WRITTEN, not the decoder's prefetched stream.positionMs
             // (which runs ahead of audible playback through the produceIn channel) — codex.
             val pos = frame.timestampMs
@@ -575,16 +608,27 @@ internal class JavaSoundPlayerImpl(
                 lastTickedMs = pos
             }
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            log.e(e) { "playback write/process error" }
-            val at = _positionMs.value // captured before teardown zeroes it
-            teardownActivePlayback()
-            mode = Mode.IDLE
-            if (e is OutputLineException.DeviceProblem) keepPlace(at)
-            _state.value = PlayerState.Error(
-                if (e is OutputLineException.DeviceProblem) PlayerError.DeviceUnavailable(e.detail) else PlayerError.DecodeFailed(e),
-            )
+            failPlayback(e)
         }
+    }
+
+    /**
+     * A throw while processing or writing. The actor is single-threaded and owns the line's lifecycle,
+     * so it's a GENUINE fatal error (dead output line, or a misbehaving processor) — NOT a benign
+     * concurrent-close. Swallowing it would spin through the whole queue silently at 100% CPU
+     * (gemini-critical) or, for a processor throw, escape onFrameResult and kill the actor (codex).
+     * Tear down + surface PlayerState.Error.
+     */
+    private suspend fun failPlayback(e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        log.e(e) { "playback write/process error" }
+        val at = _positionMs.value // captured before teardown zeroes it
+        teardownActivePlayback()
+        mode = Mode.IDLE
+        if (e is OutputLineException.DeviceProblem) keepPlace(at)
+        _state.value = PlayerState.Error(
+            if (e is OutputLineException.DeviceProblem) PlayerError.DeviceUnavailable(e.detail) else PlayerError.DecodeFailed(e),
+        )
     }
 
     private suspend fun advanceOnEof() {
@@ -678,6 +722,8 @@ internal class JavaSoundPlayerImpl(
         producerScope?.coroutineContext?.get(Job)?.cancelAndJoin()
         producerScope = null
         frameChan = null
+        unwritten = null
+        stalledWrites = 0
         val s = currentStream
         if (s != null) {
             withContext(decodeDispatcher) { runCatching { s.close() } }

@@ -10,10 +10,24 @@ import com.clayworks.kiln.audio.dsp.AudioFrame
 import com.clayworks.kiln.audio.dsp.DecodedAudioFormat
 import com.clayworks.kiln.audio.dsp.SampleFormat
 import com.clayworks.kiln.audio.playback.output.PcmOutputLine
+import com.clayworks.kiln.library.settings.ReplayGainMode
+import com.clayworks.kiln.library.settings.SettingsRepository
+import com.clayworks.kiln.library.settings.ThemeMode
 import com.clayworks.kiln.library.source.AudioCodec
+import com.clayworks.kiln.library.source.BrowseScope
+import com.clayworks.kiln.library.source.ItemId
+import com.clayworks.kiln.library.source.LocalSourceCapabilities
+import com.clayworks.kiln.library.source.MediaItem
+import com.clayworks.kiln.library.source.MusicSource
 import com.clayworks.kiln.library.source.Playable
+import com.clayworks.kiln.library.source.SearchResult
+import com.clayworks.kiln.library.source.SourceCapabilities
+import com.clayworks.kiln.library.source.SourceError
+import com.clayworks.kiln.library.source.SourceId
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
@@ -88,6 +102,10 @@ internal class FreshStreamDecoder : Decoder {
  * [volumeFailure], and [flushFailure] likewise make start(), queuedNanos(), setVolume(), and
  * flush() throw (WASAPI's Start / GetCurrentPadding / SetAllVolumes / Stop+Reset on an
  * invalidated device).
+ *
+ * Writes follow WasapiOutputLine: after interrupt() they take nothing until start() or flush(), and
+ * writing to a stopped line fails here (the real one would block). [acceptsAudio] = false is a dead
+ * output that takes nothing and reports no error.
  */
 internal class FakeOutputLine(
     override val sourceFormat: DecodedAudioFormat = DecodedAudioFormat(44_100, 16, 2, SampleFormat.PCM_S16_LE),
@@ -109,19 +127,25 @@ internal class FakeOutputLine(
     @Volatile var queuedFailure: Exception? = null
     @Volatile var volumeFailure: Exception? = null
     @Volatile var flushFailure: Exception? = null
+    @Volatile var acceptsAudio: Boolean = true
+    @Volatile private var interrupted: Boolean = false
     val written = ArrayList<Byte>()
 
     override val isRunning: Boolean get() = running
     override fun start() {
         startFailure?.let { throw it }
+        interrupted = false
         running = true
     }
     override fun stop() { running = false }
     override fun flush() {
         flushFailure?.let { throw it }
+        interrupted = false
     }
     override fun write(bytes: ByteArray, off: Int, len: Int): Int {
         writeFailure?.let { throw it }
+        check(running) { "wrote to a stopped line" }
+        if (interrupted || !acceptsAudio) return 0
         for (i in off until off + len) written.add(bytes[i])
         return len
     }
@@ -141,6 +165,46 @@ internal class FakeOutputLine(
         sourceRateHz = sourceFormat.sampleRateHz,
         sourceBitDepth = sourceFormat.bitDepth,
     )
-    override fun interrupt(discard: Boolean) { interrupts++ }
+    override fun interrupt(discard: Boolean) {
+        interrupts++
+        interrupted = true
+    }
     override fun close() { closedCount++; running = false }
+}
+
+/** Default settings: ReplayGain off. */
+internal class StubSettings : SettingsRepository {
+    override val themeMode: Flow<ThemeMode> = flowOf(ThemeMode.System)
+    override suspend fun setThemeMode(mode: ThemeMode) = Unit
+    override val scanOnLaunch: Flow<Boolean> = flowOf(false)
+    override suspend fun setScanOnLaunch(enabled: Boolean) = Unit
+    override val autoScanOnFolderAdd: Flow<Boolean> = flowOf(true)
+    override suspend fun setAutoScanOnFolderAdd(enabled: Boolean) = Unit
+    override val scanFolders: Flow<List<String>> = flowOf(emptyList())
+    override suspend fun setScanFolders(folders: List<String>) = Unit
+    override val replayGainMode: Flow<ReplayGainMode> = flowOf(ReplayGainMode.Off)
+    override suspend fun setReplayGainMode(mode: ReplayGainMode) = Unit
+    override val replayGainPreAmpDb: Flow<Double> = flowOf(0.0)
+    override suspend fun setReplayGainPreAmpDb(db: Double) = Unit
+}
+
+/** Resolves the given ids to 16-bit FLACs, and nothing else. */
+internal class ResolvingSource(private val ids: Set<String>) : MusicSource {
+    override val id = SourceId("test")
+    override val displayName = "test"
+    override val capabilities: SourceCapabilities = LocalSourceCapabilities
+    override suspend fun search(query: String, limit: Int): Flow<SearchResult> = emptyFlow()
+    override suspend fun browse(scope: BrowseScope): Flow<MediaItem> = emptyFlow()
+    override suspend fun getPlayable(itemId: ItemId): Either<SourceError, Playable> =
+        if (itemId.value in ids) {
+            Either.Right(
+                Playable(
+                    itemId = itemId, sourceId = id, uri = "file:///${itemId.value}.flac",
+                    codec = AudioCodec.FLAC, sampleRateHz = 44_100, bitDepth = 16, channels = 2,
+                    bitrateKbps = null, durationMs = 0L, replayGain = null,
+                ),
+            )
+        } else {
+            Either.Left(SourceError.ItemNotFound(itemId))
+        }
 }

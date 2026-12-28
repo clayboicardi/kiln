@@ -63,9 +63,10 @@ internal interface PcmOutputLine : AutoCloseable {
     fun route(): OutputRoute
 
     /**
-     * Cross-thread: make a blocked [write] return promptly. [discard] = the caller is changing
-     * tracks or tearing down (buffered audio may be dropped); false = pause. The actor follows
-     * up with its own on-actor calls (stop/flush/start/close), which stay authoritative.
+     * Cross-thread: make a blocked [write] return promptly. Writes may take nothing after it, until
+     * start() or flush(). [discard] = the caller is changing tracks or tearing down (buffered audio
+     * may be dropped); false = pause. It can land after the actor has handled the command it came
+     * with, so the actor writes the rest of a short write itself, calling start() first.
      */
     fun interrupt(discard: Boolean)
 
