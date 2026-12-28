@@ -397,7 +397,7 @@ These working labels make decisions debuggable in future sessions. Use them by n
 Features explicitly NOT planned for any phase, listed so they don't quietly accrete. Each rejection has a reason.
 
 - **Spatial audio / Dolby Atmos** — purist 2-channel scope; HRTF black-box processing destroys bit-perfect output
-- **AI / LLM features** — auto-DJ, vector recommendations, mood detection. Curated library + deterministic SQL search is the model.
+- ~~**AI / LLM features**~~ — _no longer cut, 2026-12-27 (Clay)._ An optional assistant is now in scope, as defined in [`2026-12-27-ai-assistant-and-listening-history-design.md`](2026-12-27-ai-assistant-and-listening-history-design.md): the user's own API key, their own files, local listening history. The original entry read: "auto-DJ, vector recommendations, mood detection. Curated library + deterministic SQL search is the model." Its core still holds: playback, search and browsing never depend on AI. **Still cut:** a key built into the app, a Kiln-run server, AI that acts or spends without being asked, embedding or vector recommendations, and AI-generated music.
 - **Cross-device handoff** — considered as differentiator option, rejected (pulls toward multi-app project, away from audio-precision identity)
 - **MIDI controller for EQ params** — considered as differentiator option, rejected (reads as party trick, narrow audience)
 - **iOS support** — not architecturally blocked but not planned (effort: ~150 hrs)
