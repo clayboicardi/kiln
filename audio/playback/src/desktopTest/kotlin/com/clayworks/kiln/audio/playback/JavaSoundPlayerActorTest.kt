@@ -312,6 +312,132 @@ class JavaSoundPlayerActorTest {
         assertEquals(0, player.queue.value.currentIndex, "a dead device must not trigger any advance")
     }
 
+    // ----- play with nothing open: a lost output, a stop, the end of the queue (#37 hands-on check) -----
+
+    private class Reopening(vararg ids: String) {
+        val decoder = FreshStreamDecoder()
+        var line = FakeOutputLine()
+        var openFailure: Exception? = null
+        val player = JavaSoundPlayerImpl(
+            audioDispatcher = Dispatchers.Unconfined,
+            decodeDispatcher = Dispatchers.Unconfined,
+            decoder = decoder,
+            source = ResolvingSource(ids.toSet()),
+            settings = StubSettings(),
+            rgProcessor = ReplayGainProcessor(),
+            lineFactory = { openFailure?.let { throw it }; line },
+        )
+        val opened get() = decoder.opened.map { it.first }
+        val lastStream get() = decoder.opened.last().second
+
+        suspend fun drained() = withTimeout(5_000) { player.awaitDrained() }
+
+        /** The output is unplugged while the song is at [atMs]. */
+        suspend fun loseOutputAt(atMs: Long, frame: (Long) -> AudioFrame) {
+            lastStream.emit(frame(atMs))
+            withTimeout(5_000) { player.positionMs.first { it == atMs } }
+            line.writeFailure = OutputLineException.DeviceProblem("device invalidated")
+            lastStream.emit(frame(atMs + 10))
+            withTimeout(5_000) { player.state.first { it is PlayerState.Error } }
+            drained()
+            line = FakeOutputLine()
+        }
+    }
+
+    @Test
+    fun `play after the output is lost and returns picks the song up where it stopped`() = runBlocking {
+        val r = Reopening("a", "b")
+        r.player.loadQueue(listOf(item("a"), item("b")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.loseOutputAt(42_000, ::frameAt)
+        assertEquals(42_000L, r.player.positionMs.value, "the place in the song stays visible")
+
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(listOf("a", "a"), r.opened)
+        assertEquals(listOf(42_000L), r.lastStream.seeks)
+        assertEquals(42_000L, r.player.positionMs.value)
+        assertEquals(0, r.player.queue.value.currentIndex)
+        assertTrue(r.line.running, "the new line plays")
+    }
+
+    @Test
+    fun `play while the output is still missing keeps the place for the next try`() = runBlocking {
+        val r = Reopening("a")
+        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.loseOutputAt(42_000, ::frameAt)
+
+        r.openFailure = OutputLineException.DeviceProblem("no audio output device")
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Error(PlayerError.DeviceUnavailable("no audio output device")), r.player.state.value)
+        assertEquals(42_000L, r.player.positionMs.value)
+
+        r.openFailure = null
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(listOf(42_000L), r.lastStream.seeks)
+    }
+
+    @Test
+    fun `an output lost while paused keeps the place too`() = runBlocking {
+        val r = Reopening("a")
+        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.lastStream.emit(frameAt(42_000))
+        withTimeout(5_000) { r.player.positionMs.first { it == 42_000L } }
+        r.player.pause()
+        r.drained()
+        r.line.startFailure = OutputLineException.DeviceProblem("device invalidated")
+        r.player.play()
+        r.drained()
+        assertTrue(r.player.state.value is PlayerState.Error)
+
+        r.line = FakeOutputLine()
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(listOf(42_000L), r.lastStream.seeks)
+    }
+
+    @Test
+    fun `the kept place belongs to that song only`() = runBlocking {
+        val r = Reopening("a", "b")
+        r.player.loadQueue(listOf(item("a"), item("b")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.loseOutputAt(42_000, ::frameAt)
+        r.player.skipToNext()
+        r.drained()
+        r.player.stop()
+        r.player.play()
+        r.drained()
+        assertEquals(listOf("a", "b", "b"), r.opened)
+        assertTrue(r.decoder.opened.all { it.second.seeks.isEmpty() }, "b starts from the beginning")
+        assertEquals(0L, r.player.positionMs.value)
+    }
+
+    @Test
+    fun `play after stop and after the end of the queue starts the current song again`() = runBlocking {
+        val r = Reopening("a")
+        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.player.stop()
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+
+        r.lastStream.signalEof()
+        withTimeout(5_000) { r.player.state.first { it == PlayerState.Idle } }
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(listOf("a", "a", "a"), r.opened)
+        assertTrue(r.decoder.opened.all { it.second.seeks.isEmpty() })
+    }
+
     // ----- controller ruling R9: line calls outside write() that throw must not kill the actor -----
     // (WASAPI's GetCurrentPadding / SetMasterVolume can throw DeviceProblem. runActor only has
     // try/finally, so an escape there would silently drop every later command.)

@@ -40,7 +40,9 @@ internal class FakeDecodedStream(
     override val frames: Flow<AudioFrame> = channel.receiveAsFlow()
     override val positionMs: Long = 0L
     override val durationMs: Long = 0L
-    override suspend fun seekTo(positionMs: Long) { /* no-op */ }
+    /** Every seekTo() target, in order. */
+    val seeks = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    override suspend fun seekTo(positionMs: Long) { seeks += positionMs }
     override fun close() {
         closed = true
         channel.close()
@@ -67,6 +69,16 @@ internal class FakeDecoder(private val streams: Map<String, FakeDecodedStream>) 
         if (s.closed) return Either.Left(DecoderError.IoError(IllegalStateException("stream ${playable.itemId.value} already consumed")))
         return Either.Right(s)
     }
+}
+
+/** Hands out a fresh [FakeDecodedStream] per open, like the real decoder, so a song can be opened again. */
+internal class FreshStreamDecoder : Decoder {
+    val opened = java.util.concurrent.CopyOnWriteArrayList<Pair<String, FakeDecodedStream>>()
+
+    override fun supports(codec: AudioCodec): Boolean = true
+
+    override suspend fun open(playable: Playable): Either<DecoderError, DecodedStream> =
+        Either.Right(FakeDecodedStream().also { opened += playable.itemId.value to it })
 }
 
 /**

@@ -149,6 +149,8 @@ internal class JavaSoundPlayerImpl(
     private var lastTickedMs: Long = 0L
     // A volume or mute change that no line has taken yet (nothing open, or the device refused it).
     private var volumePending: Boolean = false
+    // Where a lost output device cut the current song off, for the next play(). 0 otherwise.
+    private var resumeAtMs: Long = 0L
     // Public release single-flight: the first caller flips releaseRequested + sends Release; ALL
     // callers await the shared releaseComplete (codex round 2 — the old `if (released) return` guard
     // let two concurrent callers both enqueue Release, but the actor acks only the first, so the
@@ -363,6 +365,7 @@ internal class JavaSoundPlayerImpl(
             val format = stream.format // captured before teardown nulls currentStream
             teardownActivePlayback()
             mode = Mode.IDLE
+            keepPlace(positionMs.coerceAtLeast(0L))
             log.e(e) { "Output line flush() failed on seek" }
             _state.value = PlayerState.Error(outputError(e, format))
             return
@@ -377,9 +380,10 @@ internal class JavaSoundPlayerImpl(
     /**
      * Tear down current playback, open [playable] on the decode thread, mint a fresh
      * generation + frame channel, apply RG gain for THIS generation before the first frame,
-     * open the line, and set the mode. Sole stream-start path.
+     * open the line, and set the mode. Sole stream-start path. [startAtMs] is where the song starts;
+     * a device failure keeps it for the next play().
      */
-    private suspend fun openAndStart(playable: Playable, autoPlay: Boolean): OpenResult {
+    private suspend fun openAndStart(playable: Playable, autoPlay: Boolean, startAtMs: Long = 0L): OpenResult {
         teardownActivePlayback()
         generation++
         // ACCEPTED (codex): a slow/hung decoder.open (bad or network-backed file) suspends the actor
@@ -408,6 +412,21 @@ internal class JavaSoundPlayerImpl(
             _state.value = PlayerState.Error(error)
             return OpenResult.TrackFailed(error)
         }
+        if (startAtMs > 0L) {
+            try {
+                withContext(decodeDispatcher) { stream.seekTo(startAtMs) }
+            } catch (e: Exception) {
+                withContext(decodeDispatcher + kotlinx.coroutines.NonCancellable) { runCatching { stream.close() } }
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                mode = Mode.IDLE
+                log.e(e) { "openAndStart: seek to $startAtMs ms failed for ${playable.itemId.value}" }
+                val error = PlayerError.DecodeFailed(e)
+                _state.value = PlayerState.Error(error)
+                return OpenResult.TrackFailed(error)
+            }
+            _positionMs.value = startAtMs
+            lastTickedMs = startAtMs
+        }
         currentStream = stream
         currentPlayable = playable
         rgProcessor.onFormatChange(format)
@@ -425,7 +444,9 @@ internal class JavaSoundPlayerImpl(
             log.e(e) { "Could not open output line for $format" }
             val error = outputError(e, format)
             _state.value = PlayerState.Error(error)
-            return if (e is OutputLineException.FormatRejected) OpenResult.TrackFailed(error) else OpenResult.DeviceFailed(error)
+            if (e is OutputLineException.FormatRejected) return OpenResult.TrackFailed(error)
+            keepPlace(startAtMs)
+            return OpenResult.DeviceFailed(error)
         }
         line = sourceLine
         _outputRoute.value = sourceLine.route()
@@ -447,6 +468,7 @@ internal class JavaSoundPlayerImpl(
             } catch (e: Exception) {
                 teardownActivePlayback()
                 mode = Mode.IDLE
+                keepPlace(startAtMs)
                 log.e(e) { "Output line start() failed for $format" }
                 // Mapped like an open failure (so DeviceProblem shows its bare detail), but a failed
                 // start is always a device failure, never a per-track skip.
@@ -463,8 +485,8 @@ internal class JavaSoundPlayerImpl(
         return OpenResult.Opened
     }
 
-    /** Resolve [item] and open it. A resolve failure is a per-track failure. */
-    private suspend fun resolveAndOpen(item: MediaItem): OpenResult =
+    /** Resolve [item] and open it at [startAtMs]. A resolve failure is a per-track failure. */
+    private suspend fun resolveAndOpen(item: MediaItem, startAtMs: Long = 0L): OpenResult =
         when (val r = source.getPlayable(item.itemId)) {
             is Either.Left -> {
                 teardownActivePlayback()
@@ -473,7 +495,7 @@ internal class JavaSoundPlayerImpl(
                 _state.value = PlayerState.Error(error)
                 OpenResult.TrackFailed(error)
             }
-            is Either.Right -> openAndStart(r.value, autoPlay = true)
+            is Either.Right -> openAndStart(r.value, autoPlay = true, startAtMs = startAtMs)
         }
 
     /**
@@ -561,8 +583,10 @@ internal class JavaSoundPlayerImpl(
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             log.e(e) { "playback write/process error" }
+            val at = _positionMs.value // captured before teardown zeroes it
             teardownActivePlayback()
             mode = Mode.IDLE
+            if (e is OutputLineException.DeviceProblem) keepPlace(at)
             _state.value = PlayerState.Error(
                 if (e is OutputLineException.DeviceProblem) PlayerError.DeviceUnavailable(e.detail) else PlayerError.DecodeFailed(e),
             )
@@ -610,8 +634,15 @@ internal class JavaSoundPlayerImpl(
     }
 
     private suspend fun resumePlayback() {
-        val stream = currentStream ?: return
-        val l = line ?: return
+        val stream = currentStream
+        val l = line
+        if (stream == null || l == null) {
+            // Nothing open: the output device was lost, playback was stopped, or the queue ended. Open
+            // the current song again, where a lost device cut it off or else from the start. The line is
+            // opened afresh, so it lands on whatever output Windows now has as its default.
+            _queue.value.currentItem?.let { resolveAndOpen(it, startAtMs = resumeAtMs) }
+            return
+        }
         if (!l.isRunning) {
             try {
                 l.start()
@@ -620,8 +651,10 @@ internal class JavaSoundPlayerImpl(
                 // Ready(isPlaying=true) on a line that never restarted (codex round 5 C2). Tear down
                 // + surface Error rather than writing subsequent frames to a non-running line.
                 val format = stream.format // captured before teardown nulls currentStream
+                val at = _positionMs.value
                 teardownActivePlayback()
                 mode = Mode.IDLE
+                keepPlace(at)
                 log.e(e) { "Output line start() failed on resume" }
                 _state.value = PlayerState.Error(outputError(e, format))
                 return
@@ -664,6 +697,13 @@ internal class JavaSoundPlayerImpl(
         // (decoder, line open, line start) shows 0:00 instead of the previous track's position.
         lastTickedMs = 0L
         _positionMs.value = 0L
+        resumeAtMs = 0L
+    }
+
+    /** The output is gone, not the song: remember and show where it stopped. Call after teardown, which clears it. */
+    private fun keepPlace(positionMs: Long) {
+        resumeAtMs = positionMs
+        _positionMs.value = positionMs
     }
 
     // ----- helpers carried over from the pre-actor impl (unchanged behaviour) -----
