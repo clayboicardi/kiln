@@ -43,6 +43,7 @@ import com.clayworks.kiln.library.source.Playable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -62,8 +63,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.nanoseconds
 
 private val log = Logger.withTag("JavaSoundPlayer")
 
@@ -154,6 +157,8 @@ internal class JavaSoundPlayerImpl(
     // What an interrupted write left over. Written before the next frame, unless the song changes or seeks.
     private var unwritten: Unwritten? = null
     private var stalledWrites: Int = 0
+    // Set once the current song is fully written: when the line will have played its last buffered audio.
+    private var tailEndsAtNanos: Long? = null
     private var producerScope: CoroutineScope? = null
     private var generation: Long = 0L
     private var mode: Mode = Mode.IDLE
@@ -239,8 +244,11 @@ internal class JavaSoundPlayerImpl(
                 }
                 val fc = frameChan
                 val rest = unwritten
+                val tailEndsAt = tailEndsAtNanos
                 if (mode == Mode.PLAYING && rest != null) {
                     write(rest.frame, rest.offset)
+                } else if (mode == Mode.PLAYING && tailEndsAt != null) {
+                    playOutTail(tailEndsAt)
                 } else if (mode == Mode.PLAYING && fc != null) {
                     select {
                         commands.onReceive { c -> handleCommandBatch(c) }
@@ -363,6 +371,7 @@ internal class JavaSoundPlayerImpl(
         producerScope = null
         frameChan = null
         unwritten = null
+        tailEndsAtNanos = null
         try {
             withContext(decodeDispatcher) { stream.seekTo(positionMs.coerceAtLeast(0L)) }
         } catch (e: Throwable) {
@@ -462,6 +471,9 @@ internal class JavaSoundPlayerImpl(
             return OpenResult.DeviceFailed(error)
         }
         line = sourceLine
+        // Only now: a song that the output rejects shows 0:00, which is where its next play() starts.
+        _positionMs.value = startAtMs
+        lastTickedMs = startAtMs
         _outputRoute.value = sourceLine.route()
         val ps = CoroutineScope(decodeDispatcher + SupervisorJob())
         producerScope = ps
@@ -473,9 +485,6 @@ internal class JavaSoundPlayerImpl(
             // A failed start() (output device vanished, line refuses to start) must NOT be swallowed
             // into Ready(isPlaying=true) on a dead line (codex round 4) — tear down + surface Error.
             try {
-        // Only now: a song that the output rejects shows 0:00, which is where its next play() starts.
-        _positionMs.value = startAtMs
-        lastTickedMs = startAtMs
                 sourceLine.start()
             } catch (e: Exception) {
                 teardownActivePlayback()
@@ -574,7 +583,8 @@ internal class JavaSoundPlayerImpl(
                 mode = Mode.IDLE
                 _state.value = PlayerState.Error(PlayerError.DecodeFailed(cause))
             } else {
-                advanceOnEof()
+                frameChan = null
+                tailEndsAtNanos = System.nanoTime() + tailNanos()
             }
             return
         }
@@ -637,37 +647,43 @@ internal class JavaSoundPlayerImpl(
         )
     }
 
-    private suspend fun advanceOnEof() {
-        val next = nextIndexOrNull(_queue.value)
-        // Play out the line's buffered tail (its queued audio) so the track end isn't clipped — via a
-        // BOUNDED park, NEVER a drain-until-empty. A drain never returns if a concurrent pause()
-        // interrupts the line with audio still queued (pause keeps the buffer); since control ops only
-        // enqueue commands, the actor would wedge with no way to recover (codex round 6 — an isRunning
-        // guard isn't enough, the pause can land after the check). A bounded park can't wedge, but it
-        // isn't cut short either: a Pause arriving mid-tail is serviced only after the deadline
-        // (≤ 2 × the line buffer). Whether the tail stays audible until then is up to the line's
-        // interrupt(discard = false), which need not touch the device.
-        val l = line
-        // A line call here can throw (WASAPI GetCurrentPadding on an invalidated device). runActor
-        // has no catch, so an escape would kill the actor. Skip the tail instead: a dead device then
-        // surfaces at the next open as DeviceFailed.
-        try {
-            if (l != null && l.isRunning) {
-                // Durations come from the line (it owns output byte-rate math, #37). Capped at twice
-                // the line buffer, which also bounds how long a Pause landing mid-tail waits.
-                val tailNanos = l.queuedNanos().coerceAtMost(2 * l.bufferNanos)
-                // A loop to a deadline: parkNanos can return early (spurious wakeup, a pending permit,
-                // or Windows timer granularity), and a short park clips the end of the track.
-                val deadline = System.nanoTime() + tailNanos
-                while (true) {
-                    val remaining = deadline - System.nanoTime()
-                    if (remaining <= 0L) break
-                    java.util.concurrent.locks.LockSupport.parkNanos(remaining)
-                }
-            }
+    /**
+     * The song has ended and the line still holds its last buffered audio. Wait that out so the end isn't
+     * clipped, but stay open to commands: Next still means the song after this one, and Stop means stop.
+     * A BOUNDED wait to a deadline, NEVER a drain-until-empty: a drain never returns if a pause leaves
+     * audio queued, and the actor would wedge with no way to recover (codex round 6).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class) // onTimeout
+    private suspend fun playOutTail(endsAtNanos: Long) {
+        val remaining = endsAtNanos - System.nanoTime()
+        if (remaining <= 0L) {
+            advanceOnEof()
+            return
+        }
+        select {
+            commands.onReceive { c -> handleCommandBatch(c) }
+            onTimeout(remaining.nanoseconds) { } // back to the loop, which checks the deadline
+        }
+    }
+
+    /**
+     * How long the line needs to play what it holds. Durations come from the line (it owns output
+     * byte-rate math, #37), capped at twice its buffer. A line call can throw here (WASAPI
+     * GetCurrentPadding on an invalidated device), and runActor has no catch. Skip the tail then: a dead
+     * device surfaces at the next open as DeviceFailed.
+     */
+    private fun tailNanos(): Long {
+        val l = line ?: return 0L
+        return try {
+            l.queuedNanos().coerceAtMost(2 * l.bufferNanos)
         } catch (e: Exception) {
             log.w(e) { "EOF tail skipped: output line query failed" }
+            0L
         }
+    }
+
+    private suspend fun advanceOnEof() {
+        val next = nextIndexOrNull(_queue.value)
         teardownActivePlayback()
         if (next == null) {
             mode = Mode.IDLE
@@ -704,6 +720,7 @@ internal class JavaSoundPlayerImpl(
                 return
             }
         }
+        if (tailEndsAtNanos != null) tailEndsAtNanos = System.nanoTime() + tailNanos() // paused during the tail
         mode = Mode.PLAYING
         _state.value = PlayerState.Ready(isPlaying = true)
     }
@@ -730,6 +747,7 @@ internal class JavaSoundPlayerImpl(
         frameChan = null
         unwritten = null
         stalledWrites = 0
+        tailEndsAtNanos = null
         val s = currentStream
         if (s != null) {
             withContext(decodeDispatcher) { runCatching { s.close() } }

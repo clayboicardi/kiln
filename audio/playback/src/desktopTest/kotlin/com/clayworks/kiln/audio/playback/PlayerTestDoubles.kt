@@ -149,7 +149,11 @@ internal class FakeOutputLine(
         for (i in off until off + len) written.add(bytes[i])
         return len
     }
+    /** How often queuedNanos() was asked for: the actor reads it as the tail starts. */
+    @Volatile var queuedReads: Int = 0
+        private set
     override fun queuedNanos(): Long {
+        queuedReads++
         queuedFailure?.let { throw it }
         return queued
     }

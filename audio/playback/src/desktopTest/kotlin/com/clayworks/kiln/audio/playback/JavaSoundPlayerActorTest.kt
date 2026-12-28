@@ -28,6 +28,7 @@ import com.clayworks.kiln.library.source.SourceCapabilities
 import com.clayworks.kiln.library.source.SourceError
 import com.clayworks.kiln.library.source.SourceId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -191,6 +192,96 @@ class JavaSoundPlayerActorTest {
         assertTrue(elapsedMs < 1_000, "tail must cap at 2 × 50 ms, not wait 5 s; took $elapsedMs ms")
     }
 
+    // ----- commands during the tail: the last buffered audio of a song that has ended -----
+
+    /** a has ended with 10 s still in the buffer, so nothing below can pass by waiting the tail out. */
+    private class InTail(ids: List<String>, val streams: Map<String, FakeDecodedStream>, private val item: (String) -> MediaItem) {
+        val line = FakeOutputLine(bufferNanos = 10_000_000_000L, queued = 10_000_000_000L)
+        val decoder = FakeDecoder(streams)
+        val player = JavaSoundPlayerImpl(
+            audioDispatcher = Dispatchers.Unconfined,
+            decodeDispatcher = Dispatchers.Unconfined,
+            decoder = decoder,
+            source = ResolvingSource(ids.toSet()),
+            settings = StubSettings(),
+            rgProcessor = ReplayGainProcessor(),
+            lineFactory = { line },
+        )
+        private val queue = ids.map(item)
+
+        suspend fun drained() = withTimeout(5_000) { player.awaitDrained() }
+
+        suspend fun enter() {
+            player.loadQueue(queue, startIndex = 0, autoPlay = true)
+            drained()
+            streams.getValue("a").signalEof()
+            // The decode side has closed; give the actor a moment to see it and start the tail.
+            withTimeout(5_000) { while (line.queuedReads == 0) delay(1) }
+        }
+    }
+
+    private fun inTail() = InTail(listOf("a", "b", "c"), listOf("a", "b", "c").associateWith { FakeDecodedStream(fmt) }, ::item)
+
+    @Test
+    fun `stop during the tail stops, without opening the next song`() = runBlocking {
+        val t = inTail()
+        t.enter()
+        t.player.stop()
+        t.drained()
+        assertEquals(PlayerState.Idle, t.player.state.value)
+        assertEquals(1, t.decoder.openCount)
+        assertEquals(0, t.player.queue.value.currentIndex)
+        assertEquals(1, t.line.closedCount)
+    }
+
+    @Test
+    fun `Next during the tail goes one song on, not two`() = runBlocking {
+        val t = inTail()
+        t.enter()
+        t.player.skipToNext()
+        t.drained()
+        assertEquals("b", t.player.queue.value.currentItem?.itemId?.value)
+        assertEquals(PlayerState.Ready(isPlaying = true), t.player.state.value)
+    }
+
+    @Test
+    fun `release during the tail returns at once`() = runBlocking {
+        val t = inTail()
+        t.enter()
+        withTimeout(5_000) { t.player.release() }
+        assertEquals(1, t.decoder.openCount)
+    }
+
+    @Test
+    fun `pause during the tail holds the song, and play finishes it before the next one`() = runBlocking {
+        val t = inTail()
+        t.enter()
+        t.player.pause()
+        t.drained()
+        assertEquals(PlayerState.Ready(isPlaying = false), t.player.state.value)
+        assertEquals(0, t.player.queue.value.currentIndex)
+        t.line.queued = 80_000_000L // 80 ms left
+        val t0 = System.nanoTime()
+        t.player.play()
+        awaitStreamEvent { t.player.queue.first { it.currentIndex == 1 } }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000
+        assertTrue(elapsedMs >= 70, "the rest of the song must play out; advanced after $elapsedMs ms")
+    }
+
+    @Test
+    fun `seek during the tail plays on from there`() = runBlocking {
+        val t = inTail()
+        t.enter()
+        t.line.queued = 0L
+        t.player.seekTo(1_000)
+        t.drained()
+        assertEquals(listOf(1_000L), t.streams.getValue("a").seeks.toList())
+        // The fake stream is still at its end, so the seek runs straight into it and moves on once.
+        awaitStreamEvent { t.player.queue.first { it.currentIndex == 1 } }
+        t.drained()
+        assertEquals(1, t.player.queue.value.currentIndex)
+    }
+
     private val fmt24 = DecodedAudioFormat(44_100, 24, 2, SampleFormat.PCM_S24_LE)
 
     private fun frameAt(ms: Long) = AudioFrame(bytes = ByteArray(4), byteCount = 4, sampleCount = 1, timestampMs = ms)
@@ -348,6 +439,27 @@ class JavaSoundPlayerActorTest {
     }
 
     @Test
+    fun `a new output that rejects the song shows the start, which is where it would play from`() = runBlocking {
+        val r = Reopening("a")
+        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
+        r.drained()
+        r.loseOutputAt(42_000, ::frameAt)
+
+        r.openFailure = OutputLineException.FormatRejected(fmt, "rejected")
+        r.player.play()
+        r.drained()
+        assertTrue((r.player.state.value as PlayerState.Error).cause is PlayerError.OutputFormatUnsupported)
+        assertEquals(0L, r.player.positionMs.value)
+
+        r.openFailure = null
+        r.player.play()
+        r.drained()
+        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
+        assertEquals(emptyList(), r.lastStream.seeks.toList())
+        assertEquals(0L, r.player.positionMs.value)
+    }
+
+    @Test
     fun `an output lost while paused keeps the place too`() = runBlocking {
         val r = Reopening("a")
         r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
@@ -438,27 +550,6 @@ class JavaSoundPlayerActorTest {
         withTimeout(5_000) { player.awaitDrained() }
         assertEquals(0.5f, player.volume.value.linear)
     }
-    @Test
-    fun `a new output that rejects the song shows the start, which is where it would play from`() = runBlocking {
-        val r = Reopening("a")
-        r.player.loadQueue(listOf(item("a")), startIndex = 0, autoPlay = true)
-        r.drained()
-        r.loseOutputAt(42_000, ::frameAt)
-
-        r.openFailure = OutputLineException.FormatRejected(fmt, "rejected")
-        r.player.play()
-        r.drained()
-        assertTrue((r.player.state.value as PlayerState.Error).cause is PlayerError.OutputFormatUnsupported)
-        assertEquals(0L, r.player.positionMs.value)
-
-        r.openFailure = null
-        r.player.play()
-        r.drained()
-        assertEquals(PlayerState.Ready(isPlaying = true), r.player.state.value)
-        assertEquals(emptyList(), r.lastStream.seeks.toList())
-        assertEquals(0L, r.player.positionMs.value)
-    }
-
 
     // ----- Kiln's own volume and mute belong to the line, and every line starts at full level -----
 
