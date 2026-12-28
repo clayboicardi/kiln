@@ -354,4 +354,14 @@ The code differs from the sections above in these places. Where they disagree, t
 | F10 | §8 | The fake output ignores writes after an interrupt, like the real one. New tests run the player on real threads over the real `WasapiOutputLine`. |
 | F11 | | Comments and docs brought in line, including this addendum. |
 
+**After a second outside review (Codex, 4 findings, 2026-12-28)**
+
+| Section | Now |
+|---|---|
+| §5.1, §5.4 | `interrupt()` has no `discard`. It never drops buffered audio, so Next on the last song loses nothing on the Java Sound fallback either. |
+| §5.4 | A buffer that stays full for at least 5 s, with no error from Windows, is a device error. |
+| §5.4 | After re-arming the line for the rest of a frame, the actor looks at its queue again, so a Stop that lands at that moment isn't missed. |
+| (decoder) | A seek plays from exactly where it lands. It used to drop up to about 100 ms, or the whole rest of the song in its last block. |
+| (Android) | A playback error stays until something else is loaded or stopped. It used to vanish before the screen could show it. |
+
 **Wording:** the fallback engine is called "Java Sound fallback" on screen.
