@@ -1,6 +1,7 @@
 // WasapiClient: the COM RenderPort (#37). Opens the DEFAULT multimedia render endpoint on every
 // open (so a replugged/changed default device is picked up at the next track), initializes a
-// shared-mode stream with AUTOCONVERTPCM, and exposes the render client + session volume. Every
+// shared-mode stream with AUTOCONVERTPCM, sets the stream's own level to STREAM_HEADROOM (separate
+// from the session volume, which is the user's), and exposes the render client + session volume. Every
 // call happens on the opening thread (COM initialized there by ComInit). close() releases in
 // reverse acquisition order and is idempotent.
 
@@ -17,7 +18,7 @@ import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 
 internal class WasapiClient private constructor(
-    private val acquired: List<ComPtr>, // enumerator, device, audioClient, renderClient, volume
+    private val acquired: List<ComPtr>, // enumerator, device, audioClient, renderClient, volume, streamVolume
     private val blockAlign: Int,
     override val bufferFrames: Int,
     override val clientRateHz: Int,
@@ -27,6 +28,7 @@ internal class WasapiClient private constructor(
     private val audioClient = acquired[2]
     private val renderClient = acquired[3]
     private val volume = acquired[4]
+    private val streamVolume = acquired[5]
     private val padding = IntByReference()
     private val data = PointerByReference()
     private var closed = false
@@ -70,6 +72,15 @@ internal class WasapiClient private constructor(
         HResults.check(volume.call(Vt.SAV_SET_MASTER_VOLUME, level, null), "SetMasterVolume")
     }
 
+    /** The stream's own level per channel. Only the device test reads it. */
+    internal fun streamLevels(): List<Float> {
+        ensureOpen()
+        val channels = channelCount(streamVolume)
+        val levels = Memory(4L * channels)
+        HResults.check(streamVolume.call(Vt.STV_GET_ALL_VOLUMES, channels, levels), "GetAllVolumes")
+        return levels.getFloatArray(0, channels).toList()
+    }
+
     override fun close() {
         if (closed) return
         closed = true
@@ -91,9 +102,16 @@ internal class WasapiClient private constructor(
             false // not Windows (UnsatisfiedLinkError), COM unusable, …
         }
 
+        /** Ask, don't assume the file's count: with AUTOCONVERTPCM a mono file's stream has the mix's channels. */
+        private fun channelCount(streamVolume: ComPtr): Int {
+            val count = IntByReference()
+            HResults.check(streamVolume.call(Vt.STV_GET_CHANNEL_COUNT, count), "GetChannelCount")
+            return count.value
+        }
+
         fun open(format: DecodedAudioFormat, wfx: ByteArray, bufferMs: Int): WasapiClient {
             ComInit.ensure()
-            val acquired = ArrayList<ComPtr>(5)
+            val acquired = ArrayList<ComPtr>(6)
             try {
                 val ppv = PointerByReference()
                 HResults.check(
@@ -126,6 +144,14 @@ internal class WasapiClient private constructor(
                 ComPtr(ppv.value).also(acquired::add)
                 HResults.check(audioClient.call(Vt.AC_GET_SERVICE, WasapiIds.IID_ISimpleAudioVolume, ppv), "GetService(volume)")
                 ComPtr(ppv.value).also(acquired::add)
+
+                HResults.check(audioClient.call(Vt.AC_GET_SERVICE, WasapiIds.IID_IAudioStreamVolume, ppv), "GetService(streamVolume)")
+                val streamVolume = ComPtr(ppv.value).also(acquired::add)
+                val channels = channelCount(streamVolume)
+                val levels = Memory(4L * channels).apply {
+                    write(0, FloatArray(channels) { WasapiConst.STREAM_HEADROOM }, 0, channels)
+                }
+                HResults.check(streamVolume.call(Vt.STV_SET_ALL_VOLUMES, channels, levels), "SetAllVolumes")
 
                 HResults.check(audioClient.call(Vt.AC_GET_MIX_FORMAT, ppv), "GetMixFormat")
                 val mixPtr = ppv.value

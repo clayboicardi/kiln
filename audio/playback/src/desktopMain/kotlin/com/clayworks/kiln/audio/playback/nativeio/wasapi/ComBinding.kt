@@ -26,6 +26,7 @@ internal object WasapiIds {
     val IID_IAudioClient = Guid.GUID("{1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}")
     val IID_IAudioRenderClient = Guid.GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
     val IID_ISimpleAudioVolume = Guid.GUID("{87CE5498-68D6-44E5-9215-6DA47EF883D8}")
+    val IID_IAudioStreamVolume = Guid.GUID("{93014887-242D-4068-8A15-CF5E93B90FE3}")
 }
 
 /** vtable slots. */
@@ -51,6 +52,11 @@ internal object Vt {
     // ISimpleAudioVolume (audioclient.h): SetMasterVolume=3, GetMasterVolume=4
     const val SAV_SET_MASTER_VOLUME = 3
     const val SAV_GET_MASTER_VOLUME = 4
+    // IAudioStreamVolume (audioclient.h): GetChannelCount=3, SetChannelVolume=4,
+    // GetChannelVolume=5, SetAllVolumes=6, GetAllVolumes=7
+    const val STV_GET_CHANNEL_COUNT = 3
+    const val STV_SET_ALL_VOLUMES = 6
+    const val STV_GET_ALL_VOLUMES = 7
 }
 
 internal object WasapiConst {
@@ -61,6 +67,15 @@ internal object WasapiConst {
     private const val AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000
     /** Let Windows convert any PCM to its float mix, resampling (default quality) if needed. */
     val SHARED_STREAM_FLAGS = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM or AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+    /**
+     * Every stream plays 2 dB down, so loud music stays clear of the limiter Windows runs on its
+     * final mix. That limiter acts above about 0.985 of full scale, and most modern masters go past
+     * it, more so once resampling rebuilds the peaks between samples. Measured on Cortex by loopback:
+     * at full level it squeezed the mix by up to 0.8 dB and raised distortion from about -62 dB to
+     * -28 dB. 2 dB clears it for all but a handful of the library's songs. See the 2026-12-27
+     * addendum in docs/decisions/2026-09-23-wasapi-shared-pull-forward.md.
+     */
+    const val STREAM_HEADROOM = 0.7943f
 }
 
 /** COM is initialized once per thread (MTA). A thread that's already STA (RPC_E_CHANGED_MODE) still works. */

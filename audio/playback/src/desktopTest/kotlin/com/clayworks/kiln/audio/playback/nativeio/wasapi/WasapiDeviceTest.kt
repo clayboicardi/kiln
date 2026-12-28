@@ -132,6 +132,24 @@ class WasapiDeviceTest {
         }
     }
 
+    @Test
+    fun `a stream opens with headroom and leaves the session volume alone`() {
+        WasapiTestGate.requireRenderEndpoint()
+        onAudioThread {
+            val before = sessionMasterVolume()
+            for (channels in listOf(1, 2)) {
+                val client = WasapiClient.open(fmt(44_100, 16, channels), WaveFormatExtensible.encode(44_100, channels, 16, 16), 200)
+                try {
+                    val levels = client.streamLevels()
+                    assertTrue(levels.isNotEmpty() && levels.all { it == WasapiConst.STREAM_HEADROOM }, "$channels ch: $levels")
+                    assertEquals(before, sessionMasterVolume(), "the Volume Mixer slider belongs to the user")
+                } finally {
+                    client.close()
+                }
+            }
+        }
+    }
+
     /**
      * This process's default-session master volume on the default endpoint, read through a second
      * shared stream (same process + null session GUID = same session as the line under test).
