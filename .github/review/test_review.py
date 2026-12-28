@@ -2211,6 +2211,13 @@ class HardeningTests(unittest.TestCase):
             self.assertEqual(r.ignored_paths(raw, "o/r", "main"), many)
         self.assertEqual(calls, [])  # withheld without one API call per path
 
+    def test_prices_are_not_credentials(self):
+        for line in ("- **Signing:** EV cert token: ~$300-500/year", "token: ~$300-700/year", "API_KEY_COST=$1,200",
+                     "secret: about $40/mo", "token: \u20ac5\u201310 per month"):
+            self.assertEqual(r.scan_for_secrets(diff_adding("docs/decisions.md", line)), [], line)
+        tail = "300Qx9Lm2Vk7"
+        self.assertTrue(r.scan_for_secrets(diff_adding(".env", "API_TOKEN=$" + tail)))  # not a price: digits then letters
+
     def test_the_docs_example_uses_python3(self):
         self.assertIn("python3 .github/review/review.py", r.__doc__)
 
