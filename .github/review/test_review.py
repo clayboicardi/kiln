@@ -2218,6 +2218,16 @@ class HardeningTests(unittest.TestCase):
         tail = "300Qx9Lm2Vk7"
         self.assertTrue(r.scan_for_secrets(diff_adding(".env", "API_TOKEN=$" + tail)))  # not a price: digits then letters
 
+    def test_digit_cursors_are_not_credentials(self):
+        cursor = "1773137392000|25"
+        for line in ("03-10 06:09:53.884  3881  9937 D PickerSyncController: Saving next page token: " + cursor
+                     + " for key: local_provider:media_add:resume",
+                     "QueryArgs: Bundle[{android.provider.extra.PAGE_" + "TOKEN=" + cursor
+                     + ", android.provider.extra.SYNC_GENERATION=33, android.provider.extra.PAGE_SIZE=1000}]"):
+            self.assertEqual(r.scan_for_secrets(diff_adding("docs/sessions/smoke-logcat-raw.txt", line)), [], line)
+        digits = "73912846501938"
+        self.assertTrue(r.scan_for_secrets(diff_adding(".env", "API_" + "TOKEN=" + digits)))  # a plain numeric key still counts
+
     def test_the_docs_example_uses_python3(self):
         self.assertIn("python3 .github/review/review.py", r.__doc__)
 

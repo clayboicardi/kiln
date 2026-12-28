@@ -958,13 +958,18 @@ MONEY_RE = re.compile(r"(?:~|≈|about |approx\.? )?[$€£¥]\d[\d,]*(?:\.\d+)?
                       r"(?:\s*[-–]\s*[$€£¥]?\d[\d,]*(?:\.\d+)?[kKmM]?)?(?:\s*(?:/|per |a )\s*[A-Za-z]{1,10})?\.?")
 
 
+# a pagination cursor or compound key of digit groups (Android Photo Picker: `PAGE_TOKEN=1773137392000|25`); a plain
+# number stays a candidate (a PIN or a numeric key)
+DIGIT_CURSOR_RE = re.compile(r"\d{1,20}(?:\|\d{1,20}){1,3},?")
+
+
 def exempt_value(value: str, quote: str, code: bool = False) -> bool:
     """Not a credential: a reference, a pure placeholder, a clean URL/path, or (UNQUOTED and in an EXPRESSION file only:
     source or Terraform) a CONSTANT_NAME or member path. A quoted value is a string literal, and a bare right-hand side
     in a `.env`, shell, YAML or INI file is a literal too, so `NAME_KEY=CORRECT_HORSE_BATTERY_STAPLE` and
     `NAME_KEY=correct.horse.battery.staple` there are candidates."""
     return (is_reference(value, quote) or placeholder_only(value) or non_secret_literal(value)
-            or bool(MONEY_RE.fullmatch(value))
+            or bool(MONEY_RE.fullmatch(value) or DIGIT_CURSOR_RE.fullmatch(value))
             or (bool(RESOURCE_REF_RE.fullmatch(value)) and not embedded_credential(value))
             or (code and not quote and bool(SCREAMING_RE.fullmatch(value) or member_path_like(value))))
 
