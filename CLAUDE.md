@@ -4,7 +4,7 @@
 
 Kiln by Clayworks is a from-scratch Android + Windows Desktop music player. Personal-use audiophile player + developer portfolio piece. Owner is Clay Haworth (clayboicardi on GitHub) — analytically strong power user who directs AI to build.
 
-**Status as of 2026-09-23 (Session 27: back after a ~3-month break, Jun 28 → Sep 21):** All Phase 2b-A work plus both of its follow-up clusters are on `main`. **#31 CLOSED:** items 1+2 via PR #33 and item 3 via PR #34 (the single-writer `DatabaseWriter` + WAL; `LibraryWriteLock` retired). **#28 MERGED but still OPEN:** PR #35 (command/actor desktop player, play-from-here queue, RG backfill moved to `appScope`, plus Android `loadQueue` hardening) was squash-merged 2026-08-20 as `3845d1f` after 6 rounds of codex + gemini review. The review-round history is preserved at `refs/pull/35/head`. **The #28 smoke ran 2026-09-23:** Android PASS; desktop PASS on every reachable check (the backfill now survives closing Settings, ~2 tracks/s). One 16-bit track-switch check is left before closing #28. **Still open:** **#38** (P0: Search results never appear, or duplicate and crash, because live queries are flattened to a never-completing `Flow<T>`), **#37** (desktop can't play 24/32-bit FLAC because Java Sound on Windows is 16-bit-only; needs a fix-approach decision), #28 (1 check), **#32** (MediaStore+SAF duplicate-row dedup), the **Spec Sheet aesthetic redesign**, then **Phase 2b-B B1** (Android JNA-libFLAC port). **Test devices:** Pixel 7 Pro is on the **Android 17 beta**, Moto G Play is on Android 16 stable, and the Pixel 10 Pro XL is available on request for stable Android 17. **Next: pick up at [`docs/sessions/2026-09-23-session-27-handoff.md`](docs/sessions/2026-09-23-session-27-handoff.md).**
+**Status as of 2026-12-28 (Session 29):** #28, #31 and #38 are closed and on `main`. **#37** (desktop can't play 24/32-bit FLAC) is fixed on the unmerged branch `phase-2b/issue-37-wasapi-shared` and needs its desktop smoke test and a PR. **Next is listening history**, step 1 of the approved assistant spec, with an approved plan. After that: **#32** (MediaStore+SAF duplicate rows) and the rest of that spec, in its §5 order. Also open: the **Spec Sheet aesthetic redesign** and **Phase 2b-B B1** (Android JNA-libFLAC port). **Test devices:** Pixel 7 Pro on the **Android 17 beta**, Moto G Play on Android 16 stable, Pixel 10 Pro XL on request for stable Android 17. **Pick up at [`docs/sessions/2026-12-28-session-29-handoff.md`](docs/sessions/2026-12-28-session-29-handoff.md).**
 
 **Prior status (2026-06-21, post-Session-23):** MVP + Phase 2a shipped. **Phase 2b underway.** The **B0 bit-perfect capability gate PASSED** on Pixel 10 Pro XL — Tensor G5 (Android 17/API 37) exposes `MIXER_BEHAVIOR_BIT_PERFECT` at 48 kHz 16/24-bit via a generic USB-C-to-3.5mm dongle (the 48 kHz ceiling is the cheap dongle's DAC, not the phone; a hi-res USB DAC re-probe precedes locking the B2 null-test matrix — probe result merged as PR #25, doc at `docs/decisions/2026-06-19-phase-2b-bitperfect-probe-result.md`). **Phase 2b-A is SHIPPED + MERGED:** the **Spec Sheet UI + Android format-fact backfill** (PR #29, Session 22) and the **library scan trigger** (PR #30, Session 23 — "Scan now" button + scan-on-launch + auto-scan-on-folder-add, each individually toggleable) are both on `main`. PR #30 **closed #27** — the scanner was fully built but wired to *nothing* on either platform (desktop only looked OK on 27k stale rows). **On-device verified** (Pixel 7 Pro/Android 16: `track` 0→517, `AndroidFormatFactBackfill` 517/517, sample-rate correction, library intact with the scan↔analyzer lock + SAF guard). **Open follow-ups:** **#31** (scan↔analyzer data-integrity hardening — they share one SQLite connection; the PR's `LibraryWriteLock` is a patch, single-writer DB is the structural fix), **#32** (MediaStore+SAF duplicate-row dedup), **#28** (desktop playback/queue/analyzer cluster), and the **Spec Sheet aesthetic redesign** (Clay found the render "dull" — a Claude Design pass is pending). Repo public at https://github.com/clayboicardi/kiln; CI green on every push.
 
@@ -14,8 +14,11 @@ Kiln by Clayworks is a from-scratch Android + Windows Desktop music player. Pers
 
 | If you're being asked to... | Read this first |
 |---|---|
-| Pick up the next session's work | `docs/sessions/2026-09-23-session-27-handoff.md` (catch-up after the break: #31 closed, #28 merged but waiting on its smoke; open: #28 smoke / #32 dedup / Spec Sheet aesthetic redesign / 2b-B B1) |
+| Pick up the next session's work | `docs/sessions/2026-12-28-session-29-handoff.md` (finish #37, then build listening history) |
+| Know what to decide yourself and what to ask Clay | "Working with Clay" below |
 | Understand the design contract | `docs/superpowers/specs/2026-05-18-kiln-rebuild-design.md` |
+| Plan or build listening history or the AI assistant | `docs/superpowers/specs/2026-12-27-ai-assistant-and-listening-history-design.md` (approved 2026-12-28; each step gets its own plan before code) |
+| Build listening history (step 1 of that spec) | `docs/superpowers/plans/2026-12-28-listening-history.md` |
 | Plan or sequence work | `docs/superpowers/plans/2026-05-18-kiln-execution-plan.md` |
 | Continue Pre-MVP Research | `docs/decisions/2026-05-18-library-vetting.md` (append-only log) |
 | Execute MVP Session 1-3 scaffold | `docs/scaffold/2026-05-18-mvp-session-1-prep.md` |
@@ -40,6 +43,20 @@ Kiln by Clayworks is a from-scratch Android + Windows Desktop music player. Pers
 
 This project replaces JAMZ!!! at `C:\Users\chawo\Projects\JAMZ!!!\`. JAMZ was a Gramophone fork. **Kiln is a clean re-derivation, NOT a continuation. No GPL code from Gramophone is carried over.** Kiln is Apache 2.0, fresh codebase, derived from specs and first principles. Read Gramophone source code only to understand WHAT it does, then close the file and re-derive HOW yourself.
 
+## Working with Clay (their call, 2026-12-28)
+
+Clay wants to be hands-off where possible, and is glad to help wherever it makes the finished app better.
+
+- **Coding and technical decisions are yours.** Research, decide, do it, and record why. Don't bring Clay a technical choice as a question. Tell them what they'll see or hear differently. The hard rules below still apply.
+- **Do ask Clay for:** listening and hands-on checks, what Kiln should do or feel like, anything that deletes their data or can't be undone, spending money, and merging to `main` (one yes per PR). Do everything you can reach yourself first (adb, the database, logs), then ask for the rest in one sitting, with exact steps.
+- **Specs need Clay's approval. Plans that only carry out an approved spec don't.** Have another model review the plan, tell Clay what they'll notice, and build it, subagent-driven by default.
+- **When confidence isn't high, get outside eyes.** Clay offered to carry prompts and files to **Gemini 4 Carbon** and **GPT Astra-6.3**, for an opinion or a whole task, and prefers that to fixing problems later.
+  - **Worth it for:** work that's costly to undo (schema, file formats, anything that could lose listening history); native audio, COM, threading and lifecycle code that tests can't fully prove; a bug that survived two real attempts; reviewers who disagree. Not for what a test or the docs can settle.
+  - **Try `/multi:*` first.** It needs nothing from Clay, but only reaches claude and codex.
+  - **Give Clay one self-contained prompt** and a list of files to attach: the goal, the constraints, what's been tried, the exact question, and the form the answer should take. When asking for an opinion, send both models the same prompt and don't say which answer you favor. No keys, personal data or real listening history.
+  - **Answers are advice.** Check them against the code, docs and tests. Code from another model gets the same build, tests and review as yours. Say in the PR what it changed.
+  - Keep working on whatever doesn't depend on the answer.
+
 ## Hard Rules — Never Do These
 
 - **Don't add `androidx.*` imports to `commonMain` of `:audio:dsp` or `:audio:visualizer`** — Concentric Modules invariant from spec §3.4. Adapters in `androidMain` only.
@@ -49,7 +66,8 @@ This project replaces JAMZ!!! at `C:\Users\chawo\Projects\JAMZ!!!\`. JAMZ was a 
 - **Don't change soft locks (spec items 2, 4, 7) without explicit "this is a soft-lock revisit because [new variable]" conversation with Clay.**
 - **Don't change hard locks (spec items 1, 3, 5, 6, 8, 9)** without strong reason — they ripple through other decisions.
 - **Don't batch multiple changes into one commit.**
-- **Don't add features beyond the spec's anti-roadmap (§11).** Explicitly cut: Tidal, Spatial Audio, AI/LLM features, cross-device handoff, MIDI controller for EQ, iOS, Linux, macOS, Wear, Tablet-optimized, Auto, Tag editing, Lyrics, Last.fm scrobbling, BT codec readouts, Podcasts.
+- **Don't add features beyond the spec's anti-roadmap (§11).** Explicitly cut: Tidal, Spatial Audio, cross-device handoff, MIDI controller for EQ, iOS, Linux, macOS, Wear, Tablet-optimized, Auto, Tag editing, Lyrics, Last.fm scrobbling, BT codec readouts, Podcasts.
+- **Don't add AI features beyond `docs/superpowers/specs/2026-12-27-ai-assistant-and-listening-history-design.md`.** The old no-AI rule was replaced on 2026-12-27. AI is optional, runs on the user's own key, and only when they ask. Playback, search and browsing must never need it, and with no key set Kiln makes no network calls. Never commit a key or anyone's real listening data.
 
 ## Build/Dep Gotchas (discovered MVP Sessions 1-7)
 
@@ -197,7 +215,7 @@ Use these labels by name when you observe their force in play. They are debuggin
 
 1. **API/library lookups:** Context7 first (e.g., `/jetbrains/compose-multiplatform`, `/androidx/media`, `/adrielcafe/voyager`, `/arkivanov/decompose`), then web search
 2. **Library version + maintenance verification:** `gh api repos/<org>/<repo>/releases?per_page=5` + `gh api repos/<org>/<repo>` for authoritative dates + license + last-push (faster than WebFetch on GitHub UI; WebFetch can hallucinate dates)
-3. **Complex architectural calls:** Use `/multi:decide` (narrow between alternatives) or `/multi:falsify` (stress-test a proposal), for cross-LLM verification on high-stakes decisions. **Gemini CLI is RETIRED (2026-06-18)** — `ask-gemini.sh` fails fast, so the fan is claude + codex only. The GitHub PR bots (`@codex review`, `/gemini review` Gemini Code Assist) are separate integrations and still work. They were the adversarial reviewers for PRs #33–#35.
+3. **Complex architectural calls:** Use `/multi:decide` (narrow between alternatives) or `/multi:falsify` (stress-test a proposal), for cross-LLM verification on high-stakes decisions. **Gemini CLI is RETIRED (2026-06-18)** — `ask-gemini.sh` fails fast, so the fan is claude + codex only. The GitHub PR bots (`@codex review`, `/gemini review` Gemini Code Assist) are separate integrations and still work. They were the adversarial reviewers for PRs #33–#35. For Gemini or GPT beyond that, Clay carries the prompt: see "Working with Clay".
 4. **Cross-validate library stack against `slackhq/circuit` libs.versions.toml** — Slack's KMP/Compose-MP stack mirrors Kiln's planned stack; quick sanity check via `gh api repos/slackhq/circuit/contents/gradle/libs.versions.toml`
 5. **Append-only decision discipline:** Update the decision log in append-only style — don't edit prior entries; add new ones below or as addendums (see Item 9 addendum for the canonical pattern)
 6. **Avoid reading Gramophone GPL source** — re-derive from specs/first principles. Gramophone reference is for behavior matching only, never code copying.
