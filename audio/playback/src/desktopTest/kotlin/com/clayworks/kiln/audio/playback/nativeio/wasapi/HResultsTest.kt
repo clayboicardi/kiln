@@ -19,6 +19,16 @@ class HResultsTest {
     }
 
     @Test
+    fun `an invalid format description is about the song, not the device`() {
+        // IAudioClient::Initialize documents E_INVALIDARG for "an invalid format description". Kiln's
+        // other arguments there are constants, so it can only mean the format.
+        val e = HResults.toException(HResults.E_INVALIDARG, "Initialize", fmt)
+        assertIs<OutputLineException.FormatRejected>(e)
+        assertEquals(fmt, e.format)
+        assertIs<OutputLineException.DeviceProblem>(HResults.toException(HResults.E_INVALIDARG, "SetAllVolumes", null))
+    }
+
+    @Test
     fun `device errors are DeviceProblem with a readable reason`() {
         val cases = mapOf(
             HResults.AUDCLNT_E_DEVICE_INVALIDATED to "device invalidated",
