@@ -50,7 +50,7 @@ Still open outside that spec: the Spec Sheet redesign, Phase 2b-B B1, Robolectri
 - Nothing in the listening-history plan has been compiled. Its SQL was run against a copy of the committed `4.db`, and the files it names were checked to exist.
 - Device state is from September. Run `adb devices` before planning around a phone.
 - After three months away, Gradle may have dropped the Android libraries from its cache. If every AAR fails to transform, run once with `--refresh-dependencies`.
-- A red Android check in CI can be a failed Robolectric download (seen 2026-12-28). Look for `MavenArtifactFetcher` in the log and re-run it once.
+- A red Android check in CI can be a failed download, seen twice on 2026-12-28: once in Robolectric (`MavenArtifactFetcher`), once as `429 Too Many Requests` from Maven Central. PR builds only read the Gradle cache that `main`'s builds save, and it was empty after three months without one. The build that follows PR #41's merge should refill it. If you see this again, re-run the job once.
 
 ## Prompt for the next session
 
