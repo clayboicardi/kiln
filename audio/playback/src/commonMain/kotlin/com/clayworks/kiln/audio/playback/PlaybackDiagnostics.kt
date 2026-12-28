@@ -26,6 +26,9 @@ sealed interface PlaybackNotice {
     /** [title] couldn't be played for a per-track reason, so playback moved on. */
     data class Skipped(val title: String, val cause: PlayerError) : PlaybackNotice
 
+    /** [title] couldn't be played either, and there was nothing after it to move on to. Follows a [Skipped]. */
+    data class Stopped(val title: String, val cause: PlayerError) : PlaybackNotice
+
     /** Playback stopped after this many unplayable tracks in a row. */
     data class GaveUp(val consecutiveFailures: Int) : PlaybackNotice
 }

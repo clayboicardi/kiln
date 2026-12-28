@@ -20,6 +20,7 @@ fun playerErrorMessage(error: PlayerError): String = when (error) {
 
 fun noticeMessage(notice: PlaybackNotice): String = when (notice) {
     is PlaybackNotice.Skipped -> "Skipped ${notice.title}: ${playerErrorMessage(notice.cause)}"
+    is PlaybackNotice.Stopped -> "Stopped at ${notice.title}: ${playerErrorMessage(notice.cause)}"
     is PlaybackNotice.GaveUp -> "Stopped after ${notice.consecutiveFailures} unplayable tracks in a row"
 }
 

@@ -206,6 +206,27 @@ class JavaSoundPlayerSkipTest {
     }
 
     @Test
+    fun `the last song failing too says that playback stopped`() = runBlocking {
+        // Both failures are the same error, so the player's state doesn't change between them. Without
+        // this notice the last thing on screen would be "Skipped b24", as if something had come next.
+        val ids = listOf("a", "b24", "c24")
+        val (player, streams) = setup(ids)
+        val notices = collectNotices(player)
+        player.loadQueue(ids.map(::item), startIndex = 0, autoPlay = true)
+        player.awaitDrained()
+        streams.getValue("a").signalEof()
+        notices.awaitCount(2)
+        val rejected = PlayerError.OutputFormatUnsupported(44_100, 24, 2, "24-bit rejected")
+        assertEquals(
+            listOf<PlaybackNotice>(PlaybackNotice.Skipped("Track b24", rejected), PlaybackNotice.Stopped("Track c24", rejected)),
+            notices.toList(),
+        )
+        assertEquals(PlayerState.Error(rejected), player.state.value)
+        assertEquals(2, player.queue.value.currentIndex)
+        coroutineContext.cancelChildren()
+    }
+
+    @Test
     fun `a single-track RepeatAll queue that fails does not loop`() = runBlocking {
         val ids = listOf("a")
         val (player, streams) = setup(ids)
@@ -244,9 +265,11 @@ class JavaSoundPlayerSkipTest {
         // rejection; either way it's a per-track failure, and playback stops on it.
         assertIs<PlayerState.Error>(player.state.value)
         // openCount above is the deterministic check; notices can reach the collector late.
-        notices.awaitCount(1)
+        notices.awaitCount(2)
         val rejected = PlayerError.OutputFormatUnsupported(44_100, 24, 2, "24-bit rejected")
-        assertEquals(listOf<PlaybackNotice>(PlaybackNotice.Skipped("Track x24", rejected)), notices.toList())
+        assertEquals(PlaybackNotice.Skipped("Track x24", rejected), notices[0])
+        assertEquals("Track y24", (notices[1] as PlaybackNotice.Stopped).title)
+        assertEquals(2, notices.size)
         coroutineContext.cancelChildren()
     }
 

@@ -534,7 +534,12 @@ internal class JavaSoundPlayerImpl(
                 return
             }
             val next = stepIndex(index, direction)
-            if (next == null || next == index || next == startIndex) return
+            if (next == null || next == index || next == startIndex) {
+                // Say so if a Skipped went out: this error may equal the last one, and then the state
+                // doesn't change, so "Skipped …" would be the last word on a player that has stopped.
+                if (attempts > 1) _notices.tryEmit(PlaybackNotice.Stopped(item.title, result.error))
+                return
+            }
             _notices.tryEmit(PlaybackNotice.Skipped(item.title, result.error))
             index = next
         }
