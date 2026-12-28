@@ -392,6 +392,65 @@ class JavaSoundPlayerActorTest {
         assertEquals(listOf(0f, 0f), line.volumeCalls, "the next track's open re-applies the mute")
     }
 
+    // A change that no line took waits for the next open, even when it goes back to the default:
+    // Windows still holds the old session volume. It's applied once, so later opens leave the
+    // mixer level alone again.
+
+    @Test
+    fun `an unmute while stopped reaches the next line, once`() = runBlocking {
+        val line = FakeOutputLine()
+        val player = newPlayer(
+            listOf("a", "b", "c"),
+            mapOf("a" to FakeDecodedStream(fmt), "b" to FakeDecodedStream(fmt), "c" to FakeDecodedStream(fmt)),
+            line,
+        )
+        player.loadQueue(listOf(item("a"), item("b"), item("c")), startIndex = 0, autoPlay = true)
+        player.setMuted(true)
+        player.stop()
+        player.setMuted(false)
+        withTimeout(5_000) { player.awaitDrained() }
+        assertEquals(listOf(0f), line.volumeCalls, "no line to unmute while stopped")
+        player.skipTo(1)
+        withTimeout(5_000) { player.awaitDrained() }
+        assertEquals(PlayerState.Ready(isPlaying = true), player.state.value)
+        assertEquals(listOf(0f, 1f), line.volumeCalls, "the next open unmutes")
+        player.skipToNext()
+        withTimeout(5_000) { player.awaitDrained() }
+        assertEquals(PlayerState.Ready(isPlaying = true), player.state.value)
+        assertEquals(2, player.queue.value.currentIndex)
+        assertEquals(listOf(0f, 1f), line.volumeCalls, "later opens leave the session volume alone")
+    }
+
+    @Test
+    fun `full volume set while stopped reaches the next line`() = runBlocking {
+        val line = FakeOutputLine()
+        val player = newPlayer(listOf("a", "b"), mapOf("a" to FakeDecodedStream(fmt), "b" to FakeDecodedStream(fmt)), line)
+        player.loadQueue(listOf(item("a"), item("b")), startIndex = 0, autoPlay = true)
+        player.setVolume(0.5f)
+        player.stop()
+        player.setVolume(1f)
+        player.skipTo(1)
+        withTimeout(5_000) { player.awaitDrained() }
+        assertEquals(PlayerState.Ready(isPlaying = true), player.state.value)
+        assertEquals(listOf(0.5f, 1f), line.volumeCalls)
+    }
+
+    @Test
+    fun `an unmute the line refused is applied when the next track opens`() = runBlocking {
+        val line = FakeOutputLine()
+        val player = newPlayer(listOf("a", "b"), mapOf("a" to FakeDecodedStream(fmt), "b" to FakeDecodedStream(fmt)), line)
+        player.loadQueue(listOf(item("a"), item("b")), startIndex = 0, autoPlay = true)
+        player.setMuted(true)
+        withTimeout(5_000) { player.awaitDrained() }
+        line.volumeFailure = OutputLineException.DeviceProblem("device invalidated")
+        player.setMuted(false)
+        withTimeout(5_000) { player.awaitDrained() }
+        line.volumeFailure = null
+        player.skipToNext()
+        withTimeout(5_000) { player.awaitDrained() }
+        assertEquals(listOf(0f, 1f), line.volumeCalls)
+    }
+
     // ----- final review I2: an unreadable stream format must not kill the actor -----
     // (JvmFlacDecodedStream.format throws for a bit depth other than 16/24/32. Unguarded, the
     // first read on the actor escaped runActor and left the player dead at Loading.)
