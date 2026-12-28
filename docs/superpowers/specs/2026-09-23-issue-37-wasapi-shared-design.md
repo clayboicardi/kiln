@@ -363,5 +363,8 @@ The code differs from the sections above in these places. Where they disagree, t
 | §5.4 | After re-arming the line for the rest of a frame, the actor looks at its queue again, so a Stop that lands at that moment isn't missed. |
 | (decoder) | A seek plays from exactly where it lands. It used to drop up to about 100 ms, or the whole rest of the song in its last block. |
 | (Android) | A playback error stays until something else is loaded or stopped. It used to vanish before the screen could show it. |
+| §5.4 (tail) | If the line was stopped during a song's ending, the player restarts it and plays the rest. A late interrupt could do that on the Java Sound fallback. (Second pass.) |
+
+**Declined from the second pass:** seeking to the end of a FLAC whose header gives no length. libFLAC would refuse it, but the app can't ask for it: such a song has a length of 0, so its slider is 1 ms long. The library has one such file. If Kiln ever works out the real length, this has to be handled with it.
 
 **Wording:** the fallback engine is called "Java Sound fallback" on screen.
