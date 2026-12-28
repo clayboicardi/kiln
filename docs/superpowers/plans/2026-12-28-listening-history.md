@@ -1,6 +1,6 @@
 # Listening History Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Clay approved the plan and chose that method on 2026-12-28. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Kiln records every listen on the device (what played, why it started, why it ended, how much was heard), keeps playing in the background on Android, and lets the listener see, export and delete the record.
 
@@ -13,7 +13,7 @@
 ## Before you start
 
 1. PR #41 (spec and this plan) is merged. Work from the latest `main`.
-2. **#37 comes before Task 6.** Task 6 is written against the desktop player on `phase-2b/issue-37-wasapi-shared`, which rewrites most of the code it hooks into. That branch needs its smoke test (Task 9 of `docs/superpowers/plans/2026-09-23-issue-37-wasapi-shared.md`, on the branch) and a merge. Tasks 1–5 don't depend on it. If it isn't merged when you reach Task 6, stop and ask Clay. Don't write Task 6 against the old player.
+2. **#37 comes before Task 6.** Task 6 is written against the desktop player on `phase-2b/issue-37-wasapi-shared`, which rewrites most of the code it hooks into. Clay confirmed on 2026-12-28 that this branch is what ships. It needs its smoke test (Task 9 of `docs/superpowers/plans/2026-09-23-issue-37-wasapi-shared.md`, on the branch) and a merge. Tasks 1–5 don't depend on it. If it isn't merged when you reach Task 6, stop and ask Clay. Don't write Task 6 against the old player.
 3. Two pull requests. **PR A** (Tasks 1–8, branch `phase-2b/listening-history`) starts the recording, so it ships first. **PR B** (Tasks 9–13, branch `phase-2b/history-export`) adds export, delete and the history screen.
 
 ## Global Constraints

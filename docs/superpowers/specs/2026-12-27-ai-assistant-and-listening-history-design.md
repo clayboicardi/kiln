@@ -83,7 +83,7 @@ Each step ships on its own.
 1. **Listening history** (§6): the log, Android background playback, export, delete. It starts logging from the screens that exist today.
 2. **Fix #37 and #32.** Songs that can't play on desktop log as errors, and duplicate rows split one song's plays in two. When a song can't be opened, auto-advance skips to the next one and stops after 3 failures in a row.
    - **#37 is already built** on the unmerged branch `phase-2b/issue-37-wasapi-shared`: desktop output through WASAPI shared mode, which plays 24- and 32-bit files at full precision and includes the skip-and-stop rule. Clay chose it over dithering on 2026-09-23. It needs its smoke test on the desktop, then a merge, before the desktop half of step 1.
-   - On 2026-12-28 Clay said yes to dithered 16-bit, but this spec had wrongly presented that as the only fix available. It stays the fallback until Clay confirms.
+   - An earlier version of this spec wrongly presented dithered 16-bit as the only fix available. Clay confirmed on 2026-12-28 that the WASAPI branch is what ships.
    - What's left for this step is #32, and the skip-and-stop rule on Android.
 3. **The screens the rest depends on.** The largest step, so it ships in two parts:
    - *Playing:* album and artist pages, the full library list, Recently Played and Most Played, working shuffle and repeat, "play next" and "add to queue", like and "not for me", and the two player disagreements in §3 settled. Next while paused moves on and stays paused. Next during repeat-one moves on.
@@ -463,8 +463,6 @@ New history starts empty, so Kiln can bring in evidence from elsewhere. Setup of
 7. Web search is off by default.
 8. All the numbers in §7.
 9. Next while paused stays paused, and Next during repeat-one moves on. Auto-advance skips a song that won't open.
-
-**Still Clay's to confirm:** that #37 ships as the finished WASAPI branch, not as dithered 16-bit (§5, step 2).
 
 **Left to the builder:** class and file layout, exact SQL and indexes, caching of derived numbers, prompt wording, screen layout within the Spec Sheet look, how tool results are trimmed, and the split of `:assistant` into source sets.
 
