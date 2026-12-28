@@ -17,6 +17,7 @@ import java.io.File
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -84,18 +85,42 @@ class JvmFlacDecoderImplTest {
         }
     }
 
+    /** What is left to play: the first frame's time, and all the audio. */
+    private suspend fun DecodedStream.rest(): Pair<Long, ByteArray> {
+        val frames = frames.toList()
+        return frames.first().timestampMs to frames.fold(ByteArray(0)) { all, f -> all + f.bytes.copyOf(f.byteCount) }
+    }
+
     @Test
-    fun `seeking back after the end plays on from there`() = runBlocking {
-        // The player does this when a song is paused in its last buffered moment and then dragged back.
+    fun `a seek plays from exactly the asked sample, to the end`() = runBlocking {
+        // libFLAC hands over the rest of the target's block during the seek itself. Dropping it lost up
+        // to a block (~100 ms), and everything when the target was in the last block.
         val playable = fixturePlayable("sine_440_stereo_16_44.flac", sampleRate = 44100, bitDepth = 16, channels = 2, durationMs = 500)
         when (val result = JvmFlacDecoderImpl(LibFlacLoader.load()).open(playable)) {
             is Either.Left -> fail("open() returned Left: ${result.value}")
             is Either.Right -> result.value.use { stream ->
-                assertEquals(22050L, stream.frames.toList().sumOf { it.sampleCount.toLong() })
-                stream.seekTo(100)
-                val again = stream.frames.toList()
-                assertTrue(again.first().timestampMs in 100L..200L, "starts at ${again.first().timestampMs} ms")
-                assertTrue(again.sumOf { it.sampleCount } in 13_000..17_640, "plays the rest: ${again.sumOf { it.sampleCount }}")
+                val whole = stream.rest().second
+                // The first seek is from the end: a song paused in its last moment, then dragged back.
+                for (ms in listOf(100L, 0L, 490L, 250L)) {
+                    stream.seekTo(ms)
+                    val (start, audio) = stream.rest()
+                    assertEquals(ms, start, "first frame after a seek to $ms ms")
+                    assertContentEquals(whole.copyOfRange((ms * 44_100 / 1_000).toInt() * 4, whole.size), audio, "audio after a seek to $ms ms")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a seek to the very end finishes the song instead of failing`() = runBlocking {
+        val playable = fixturePlayable("sine_440_stereo_16_44.flac", sampleRate = 44100, bitDepth = 16, channels = 2, durationMs = 500)
+        when (val result = JvmFlacDecoderImpl(LibFlacLoader.load()).open(playable)) {
+            is Either.Left -> fail("open() returned Left: ${result.value}")
+            is Either.Right -> result.value.use { stream ->
+                for (ms in listOf(500L, 60_000L)) {
+                    stream.seekTo(ms)
+                    assertEquals(4, stream.rest().second.size, "only the last sample is left")
+                }
             }
         }
     }

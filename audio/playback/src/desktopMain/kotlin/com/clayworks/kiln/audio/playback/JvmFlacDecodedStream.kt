@@ -119,6 +119,14 @@ internal class JvmFlacDecodedStream(
 
     override val frames: Flow<AudioFrame> = flow {
         while (!closed) {
+            // Before the state check: a seek leaves the rest of its target's block here, and in the
+            // song's last block the decoder is already at the end.
+            val ready = pendingFrame
+            if (ready != null) {
+                pendingFrame = null
+                emit(ready)
+                continue
+            }
             val state = libFlac.FLAC__stream_decoder_get_state(handle)
             when (state) {
                 LibFlacBinding.STATE_END_OF_STREAM -> return@flow  // normal terminator
@@ -138,16 +146,17 @@ internal class JvmFlacDecodedStream(
                 val postState = libFlac.FLAC__stream_decoder_get_state(handle)
                 throw FlacDecodeException("FLAC__stream_decoder_process_single returned false", postState)
             }
-            pendingFrame?.let { frame ->
-                pendingFrame = null
-                emit(frame)
-            }
         }
     }
 
     override suspend fun seekTo(positionMs: Long) {
         val si = streamInfoCaptured ?: return
-        val sample = (positionMs * si.sampleRateHz) / 1000L
+        var sample = (positionMs * si.sampleRateHz) / 1000L
+        // libFLAC refuses a target at or past the end. Dragging to the end should finish the song.
+        if (si.totalSamples > 0) sample = sample.coerceAtMost(si.totalSamples - 1)
+        // Decoded before the seek. The seek itself then calls writeCallback with the audio from [sample]
+        // to the end of its block, which `frames` emits first.
+        pendingFrame = null
         val ok = libFlac.FLAC__stream_decoder_seek_absolute(handle, sample)
         if (!ok) {
             // libFLAC sets STATE_SEEK_ERROR on failed seek; the next
@@ -162,8 +171,6 @@ internal class JvmFlacDecodedStream(
             )
         }
         this.positionMs = positionMs
-        // Drop any frame in flight — caller will receive the post-seek frame next.
-        pendingFrame = null
     }
 
     override fun close() {
