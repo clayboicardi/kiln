@@ -85,6 +85,22 @@ class JvmFlacDecoderImplTest {
     }
 
     @Test
+    fun `seeking back after the end plays on from there`() = runBlocking {
+        // The player does this when a song is paused in its last buffered moment and then dragged back.
+        val playable = fixturePlayable("sine_440_stereo_16_44.flac", sampleRate = 44100, bitDepth = 16, channels = 2, durationMs = 500)
+        when (val result = JvmFlacDecoderImpl(LibFlacLoader.load()).open(playable)) {
+            is Either.Left -> fail("open() returned Left: ${result.value}")
+            is Either.Right -> result.value.use { stream ->
+                assertEquals(22050L, stream.frames.toList().sumOf { it.sampleCount.toLong() })
+                stream.seekTo(100)
+                val again = stream.frames.toList()
+                assertTrue(again.first().timestampMs in 100L..200L, "starts at ${again.first().timestampMs} ms")
+                assertTrue(again.sumOf { it.sampleCount } in 13_000..17_640, "plays the rest: ${again.sumOf { it.sampleCount }}")
+            }
+        }
+    }
+
+    @Test
     fun `open 24-96 fixture, drain frames, 24-bit packing produces expected byte count`() = runBlocking {
         val decoder = JvmFlacDecoderImpl(LibFlacLoader.load())
         val playable = fixturePlayable(
