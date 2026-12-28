@@ -105,8 +105,7 @@ class WasapiFormatProbeTest {
                     }
                 }
             }
-            // Info only (not in `accepted`, not asserted): how Windows answers a multichannel layout
-            // with channel mask 0 (what channelMask(6) returns), unsupported-format vs invalid-arg.
+            // Info only (not in `accepted`, not asserted): how Windows answers a 5.1 layout.
             for ((container, valid) in listOf(16 to 16, 24 to 24)) {
                 val hr = tryInitialize(device, WaveFormatExtensible.encode(48_000, 6, container, valid))
                 println("PROBE-INFO 48000Hz 6ch ${container}c/${valid}v -> ${HResults.hex(hr)}")

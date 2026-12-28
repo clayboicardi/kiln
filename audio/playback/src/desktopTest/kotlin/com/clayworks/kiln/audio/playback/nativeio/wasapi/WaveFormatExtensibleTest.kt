@@ -39,6 +39,27 @@ class WaveFormatExtensibleTest {
     }
 
     @Test
+    fun `every FLAC channel count names its speakers, in FLAC's channel order`() {
+        // RFC 9639 table 16. With mask 0 Windows plays only the first two channels on a stereo output
+        // (measured by loopback on Cortex), so a 5.1 file would lose its center: the lead vocals.
+        val expected = mapOf(
+            1 to 0x4,   // FC
+            2 to 0x3,   // FL FR
+            3 to 0x7,   // FL FR FC
+            4 to 0x33,  // FL FR BL BR
+            5 to 0x37,  // FL FR FC BL BR
+            6 to 0x3F,  // FL FR FC LFE BL BR
+            7 to 0x70F, // FL FR FC LFE BC SL SR
+            8 to 0x63F, // FL FR FC LFE BL BR SL SR
+        )
+        for ((channels, mask) in expected) {
+            val b = WaveFormatExtensible.encode(48_000, channels, containerBits = 24, validBits = 24)
+            assertEquals(mask, u32(b, 20), "$channels channels")
+            assertEquals(channels, Integer.bitCount(mask), "one speaker per channel")
+        }
+    }
+
+    @Test
     fun `24 valid bits in a 32-bit container`() {
         val b = WaveFormatExtensible.encode(192_000, channels = 2, containerBits = 32, validBits = 24)
         assertEquals(8, u16(b, 12))

@@ -13,9 +13,17 @@ internal object WaveFormatExtensible {
     private const val HEADER = 18
     private const val WAVE_FORMAT_IEEE_FLOAT = 0x0003
     private const val WAVE_FORMAT_EXTENSIBLE = 0xFFFE
-    private const val SPEAKER_FRONT_LEFT = 0x1
-    private const val SPEAKER_FRONT_RIGHT = 0x2
-    private const val SPEAKER_FRONT_CENTER = 0x4
+
+    // SPEAKER_* bits (ksmedia.h). A stream's channels are in bit order, lowest first.
+    private const val FRONT_LEFT = 0x1
+    private const val FRONT_RIGHT = 0x2
+    private const val FRONT_CENTER = 0x4
+    private const val LOW_FREQUENCY = 0x8
+    private const val BACK_LEFT = 0x10
+    private const val BACK_RIGHT = 0x20
+    private const val BACK_CENTER = 0x100
+    private const val SIDE_LEFT = 0x200
+    private const val SIDE_RIGHT = 0x400
 
     /** KSDATAFORMAT_SUBTYPE_PCM {00000001-0000-0010-8000-00AA00389B71}, in GUID memory order. */
     val SUBTYPE_PCM: ByteArray = subtype(0x01)
@@ -40,10 +48,27 @@ internal object WaveFormatExtensible {
         return b
     }
 
-    fun channelMask(channels: Int): Int = when (channels) {
-        1 -> SPEAKER_FRONT_CENTER
-        2 -> SPEAKER_FRONT_LEFT or SPEAKER_FRONT_RIGHT
-        else -> 0
+    /**
+     * FLAC's own channel order (RFC 9639 table 16), which already matches Windows' bit order. Never 0
+     * for a FLAC: Windows takes 0 as "no speakers named" and plays only as many channels as the output
+     * has, so a 5.1 file on stereo would lose its center and surrounds (measured by loopback). A file
+     * can override its layout with a WAVEFORMATEXTENSIBLE_CHANNEL_MASK tag, which isn't read.
+     */
+    fun channelMask(channels: Int): Int {
+        val front = FRONT_LEFT or FRONT_RIGHT
+        val back = BACK_LEFT or BACK_RIGHT
+        val side = SIDE_LEFT or SIDE_RIGHT
+        return when (channels) {
+            1 -> FRONT_CENTER
+            2 -> front
+            3 -> front or FRONT_CENTER
+            4 -> front or back
+            5 -> front or FRONT_CENTER or back
+            6 -> front or FRONT_CENTER or LOW_FREQUENCY or back
+            7 -> front or FRONT_CENTER or LOW_FREQUENCY or BACK_CENTER or side
+            8 -> front or FRONT_CENTER or LOW_FREQUENCY or back or side
+            else -> 0 // more than FLAC can hold
+        }
     }
 
     /** [bytes] = the header plus cbSize bytes, as read from GetMixFormat's allocation. */
