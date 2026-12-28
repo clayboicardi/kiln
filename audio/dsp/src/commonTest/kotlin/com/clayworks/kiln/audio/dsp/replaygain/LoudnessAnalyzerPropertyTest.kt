@@ -3,8 +3,8 @@ package com.clayworks.kiln.audio.dsp.replaygain
 import arrow.core.Either
 import io.kotest.property.Arb
 import io.kotest.property.PropertyTesting
-import io.kotest.property.arbitrary.double
 import io.kotest.property.arbitrary.element
+import io.kotest.property.arbitrary.numericDouble
 import io.kotest.property.checkAll
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
@@ -25,7 +25,7 @@ class LoudnessAnalyzerPropertyTest {
         runBlocking {
             checkAll(
                 Arb.element(commonSampleRates),
-                Arb.double(min = 0.01, max = 0.4),  // base amplitude ∈ [0.01, 0.4] so 2x stays ≤ 0.8
+                Arb.numericDouble(min = 0.01, max = 0.4),  // base amplitude ∈ [0.01, 0.4] so 2x stays ≤ 0.8
             ) { sr, baseAmp ->
                 val a1 = createLoudnessAnalyzer(sr, channels = 2)
                 val signal1 = TestSignals.sineStereo(1_000.0, baseAmp, 4.0, sr)
@@ -68,7 +68,7 @@ class LoudnessAnalyzerPropertyTest {
     @Test
     fun `stereo L=R signal is 3_01 dB louder than the equivalent mono signal`() {
         runBlocking {
-            checkAll(Arb.double(min = 0.05, max = 0.5)) { amp ->
+            checkAll(Arb.numericDouble(min = 0.05, max = 0.5)) { amp ->
                 val sr = 48_000
 
                 val mono = createLoudnessAnalyzer(sr, channels = 1)
@@ -93,7 +93,7 @@ class LoudnessAnalyzerPropertyTest {
     @Test
     fun `replayGainDb plus integratedLufs equals target across amplitudes`() {
         runBlocking {
-            checkAll(Arb.double(min = 0.05, max = 0.7)) { amp ->
+            checkAll(Arb.numericDouble(min = 0.05, max = 0.7)) { amp ->
                 val a = createLoudnessAnalyzer(48_000, channels = 2)
                 val signal = TestSignals.sineStereo(1_000.0, amp, 4.0, 48_000)
                 a.processSamples(signal, frames = signal.size / 2)
