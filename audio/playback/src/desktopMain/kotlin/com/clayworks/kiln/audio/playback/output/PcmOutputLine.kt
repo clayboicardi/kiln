@@ -41,10 +41,11 @@ internal interface PcmOutputLine : AutoCloseable {
     /**
      * Write whole frames of [sourceFormat] PCM; returns the bytes written. It MAY block while the
      * device buffer is full (engine-dependent), and it returns early, with the bytes written so
-     * far, once interrupt() is called.
+     * far, once interrupt() is called. An output that stays full for seconds without reporting an
+     * error is a DeviceProblem.
      *
-     * On a STOPPED line with a full buffer, WASAPI blocks until interrupt() while Java Sound
-     * returns at once, so callers must only write while running.
+     * On a STOPPED line with a full buffer, WASAPI blocks (until interrupt() or that error) while
+     * Java Sound returns at once, so callers must only write while running.
      */
     fun write(bytes: ByteArray, off: Int, len: Int): Int
 

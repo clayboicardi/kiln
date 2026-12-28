@@ -56,6 +56,27 @@ class WasapiOutputLineTest {
     }
 
     @Test
+    fun `an output that stays full for good is a device problem`() {
+        // A stalled device can keep answering "still full" without ever reporting an error.
+        val port = FakeRenderPort().apply { padding = 1_000 }
+        val line = WasapiOutputLine(port, fmt, maxFullPolls = 5)
+        line.start()
+        assertFailsWith<OutputLineException.DeviceProblem> { line.write(ByteArray(1_600), 0, 1_600) }
+    }
+
+    @Test
+    fun `a slow output is not a stalled one`() {
+        // Every poll but one in five finds the buffer full. Any progress starts the count again.
+        val port = object : RenderPort by FakeRenderPort() {
+            var polls = 0
+            override fun paddingFrames(): Int = if (++polls % 5 == 0) bufferFrames - 1 else bufferFrames
+        }
+        val line = WasapiOutputLine(port, fmt, maxFullPolls = 5)
+        line.start()
+        assertEquals(40, line.write(ByteArray(40), 0, 40))
+    }
+
+    @Test
     fun `start after an interrupt re-arms writes`() {
         val port = FakeRenderPort()
         val line = WasapiOutputLine(port, fmt)

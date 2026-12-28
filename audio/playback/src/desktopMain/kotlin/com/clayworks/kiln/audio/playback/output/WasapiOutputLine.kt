@@ -22,6 +22,7 @@ import java.util.concurrent.locks.LockSupport
 internal class WasapiOutputLine(
     private val port: RenderPort,
     override val sourceFormat: DecodedAudioFormat,
+    private val maxFullPolls: Int = MAX_FULL_POLLS,
 ) : PcmOutputLine {
 
     @Volatile private var interrupted = false
@@ -71,12 +72,15 @@ internal class WasapiOutputLine(
         writer = Thread.currentThread()
         try {
             var written = 0
+            var fullPolls = 0
             while (written < len && !interrupted) {
                 val free = port.bufferFrames - port.paddingFrames()
                 if (free <= 0) {
+                    if (++fullPolls > maxFullPolls) throw OutputLineException.DeviceProblem("the output stopped playing")
                     LockSupport.parkNanos(this, FULL_BUFFER_PARK_NANOS)
                     continue
                 }
+                fullPolls = 0
                 val frames = minOf(free, (len - written) / srcFrameBytes)
                 port.writeFrames(bytes, off + written, frames)
                 written += frames * srcFrameBytes
@@ -110,6 +114,13 @@ internal class WasapiOutputLine(
     companion object {
         const val BUFFER_MS = 200
         private const val FULL_BUFFER_PARK_NANOS = 5_000_000L
+
+        /**
+         * A buffer that stays full this many polls in a row (at least 5 s) belongs to a device that has
+         * stalled without reporting an error. Counted in polls, not time, so a PC waking from sleep
+         * isn't mistaken for one.
+         */
+        private const val MAX_FULL_POLLS = 1_000
 
         fun open(format: DecodedAudioFormat): WasapiOutputLine {
             // The format below declares integer PCM, so float samples would play as noise. Checked
