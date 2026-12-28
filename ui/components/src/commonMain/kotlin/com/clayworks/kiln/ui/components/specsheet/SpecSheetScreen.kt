@@ -21,7 +21,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.clayworks.kiln.library.source.LibraryAggregate
-import com.clayworks.kiln.ui.components.playback.formatOutputRoute
+import com.clayworks.kiln.ui.components.playback.outputRouteDetails
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
@@ -71,7 +71,7 @@ class SpecSheetScreen(
         val queue by player.queue.collectAsState()
         val route by diagnostics.outputRoute.collectAsState()
         // Only when this sheet is for the track actually playing: the route describes playback, not the file.
-        val outputLine = route?.takeIf { queue.currentItem?.itemId?.value == trackId }?.let(::formatOutputRoute)
+        val outputLine = route?.takeIf { queue.currentItem?.itemId?.value == trackId }?.let(::outputRouteDetails)
 
         SpecSheetContent(state = state, onBack = { navigator.pop() }, outputLine = outputLine)
     }

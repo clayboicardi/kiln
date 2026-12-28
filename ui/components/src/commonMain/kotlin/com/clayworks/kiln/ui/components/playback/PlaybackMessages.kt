@@ -23,8 +23,10 @@ fun noticeMessage(notice: PlaybackNotice): String = when (notice) {
     is PlaybackNotice.GaveUp -> "Stopped after ${notice.consecutiveFailures} unplayable tracks in a row"
 }
 
-fun formatOutputRoute(route: OutputRoute): String = buildString {
-    append("Output · ")
+fun formatOutputRoute(route: OutputRoute): String = "Output · ${outputRouteDetails(route)}"
+
+/** The route without the "Output" label, for rows that already carry one (the Spec Sheet). */
+fun outputRouteDetails(route: OutputRoute): String = buildString {
     append(
         when (route.engine) {
             OutputEngine.WasapiShared -> "WASAPI shared"

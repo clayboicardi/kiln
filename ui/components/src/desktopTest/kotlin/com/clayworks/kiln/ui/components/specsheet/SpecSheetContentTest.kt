@@ -85,11 +85,11 @@ class SpecSheetContentTest {
             SpecSheetContent(
                 state = SpecSheetUiState.Loaded(entry = hiresFlacEntry(), aggregate = sampleAggregate()),
                 onBack = {},
-                outputLine = "Output · WASAPI shared · 48 kHz 32-bit float mix",
+                outputLine = "WASAPI shared · 48 kHz 32-bit float mix",
             )
         }
         composeRule.onNodeWithText("Playback").assertExists()
-        composeRule.onNodeWithText("Output · WASAPI shared · 48 kHz 32-bit float mix").assertExists()
+        composeRule.onNodeWithText("WASAPI shared · 48 kHz 32-bit float mix").assertExists()
     }
 
     @Test

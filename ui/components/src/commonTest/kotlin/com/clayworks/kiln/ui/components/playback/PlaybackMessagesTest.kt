@@ -22,6 +22,12 @@ class PlaybackMessagesTest {
     }
 
     @Test
+    fun `route details leave out the label`() {
+        val r = OutputRoute(OutputEngine.WasapiShared, 96_000, "32-bit float mix", 192_000, 24)
+        assertEquals("WASAPI shared · 96 kHz 32-bit float mix · resampled from 192 kHz", outputRouteDetails(r))
+    }
+
+    @Test
     fun `Java Sound fallback route`() {
         // Java Sound can't know the Windows mix rate, so its route has no device rate (R7).
         val r = OutputRoute(OutputEngine.JavaSoundFallback, null, "16-bit PCM", 44_100, 16)
