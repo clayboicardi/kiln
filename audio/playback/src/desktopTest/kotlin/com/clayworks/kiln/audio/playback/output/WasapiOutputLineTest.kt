@@ -55,7 +55,7 @@ class WasapiOutputLineTest {
         assertTrue(port.calls.none { it == "stop" }, "interrupt must not touch the device (no COM off the actor)")
     }
 
-    @Test
+    @Test(timeout = 10_000) // without the limit, the write never returns
     fun `an output that stays full for good is a device problem`() {
         // A stalled device can keep answering "still full" without ever reporting an error.
         val port = FakeRenderPort().apply { padding = 1_000 }
