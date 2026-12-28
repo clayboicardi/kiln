@@ -1,7 +1,7 @@
 # AI Assistant and Listening History: Design
 
 **Date:** 2026-12-27 · **Modules touched:** `:audio:playback`, `:data:library`, `:ui:components`, both apps, one new `:assistant` module
-**Status:** design, awaiting Clay's approval. No code until it is approved. Each half then gets its own implementation plan.
+**Status:** approved by Clay on 2026-12-28. Each step in §5 gets its own implementation plan before any code. Step 1: [`../plans/2026-12-28-listening-history.md`](../plans/2026-12-28-listening-history.md).
 
 This replaces the "AI / LLM features" line in the anti-roadmap (`2026-05-18-kiln-rebuild-design.md` §11). Clay agreed to drop that rule on 2026-12-27.
 
@@ -81,7 +81,10 @@ The second is what Claude recommended when Clay talked this through, before aski
 Each step ships on its own.
 
 1. **Listening history** (§6): the log, Android background playback, export, delete. It starts logging from the screens that exist today.
-2. **Fix #37 and #32.** Songs that can't play on desktop log as errors, and duplicate rows split one song's plays in two. **#37 needs Clay's decision first**, because the proposed fix (play 24-bit files as dithered 16-bit) trades fidelity. When a song can't be opened, auto-advance skips to the next one and stops after 3 failures in a row.
+2. **Fix #37 and #32.** Songs that can't play on desktop log as errors, and duplicate rows split one song's plays in two. When a song can't be opened, auto-advance skips to the next one and stops after 3 failures in a row.
+   - **#37 is already built** on the unmerged branch `phase-2b/issue-37-wasapi-shared`: desktop output through WASAPI shared mode, which plays 24- and 32-bit files at full precision and includes the skip-and-stop rule. Clay chose it over dithering on 2026-09-23. It needs its smoke test on the desktop, then a merge, before the desktop half of step 1.
+   - On 2026-12-28 Clay said yes to dithered 16-bit, but this spec had wrongly presented that as the only fix available. It stays the fallback until Clay confirms.
+   - What's left for this step is #32, and the skip-and-stop rule on Android.
 3. **The screens the rest depends on.** The largest step, so it ships in two parts:
    - *Playing:* album and artist pages, the full library list, Recently Played and Most Played, working shuffle and repeat, "play next" and "add to queue", like and "not for me", and the two player disagreements in §3 settled. Next while paused moves on and stays paused. Next during repeat-one moves on.
    - *Playlists:* create, rename, reorder, delete, add a song, add an album, play, and import (§10). This is where song matching (§7.2) gets built.
@@ -461,7 +464,7 @@ New history starts empty, so Kiln can bring in evidence from elsewhere. Setup of
 8. All the numbers in §7.
 9. Next while paused stays paused, and Next during repeat-one moves on. Auto-advance skips a song that won't open.
 
-**Still Clay's to decide:** how to fix #37, before step 2.
+**Still Clay's to confirm:** that #37 ships as the finished WASAPI branch, not as dithered 16-bit (§5, step 2).
 
 **Left to the builder:** class and file layout, exact SQL and indexes, caching of derived numbers, prompt wording, screen layout within the Spec Sheet look, how tool results are trimmed, and the split of `:assistant` into source sets.
 

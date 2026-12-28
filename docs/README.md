@@ -27,9 +27,10 @@ docs/
 ├── superpowers/
 │   ├── specs/
 │   │   ├── 2026-05-18-kiln-rebuild-design.md      Locked design spec
-│   │   └── 2026-12-27-ai-assistant-and-listening-history-design.md  Assistant + listening history (awaiting approval)
+│   │   └── 2026-12-27-ai-assistant-and-listening-history-design.md  Assistant + listening history (approved 2026-12-28)
 │   └── plans/
-│       └── 2026-05-18-kiln-execution-plan.md      Execution plan + risk register
+│       ├── 2026-05-18-kiln-execution-plan.md      Execution plan + risk register
+│       └── 2026-12-28-listening-history.md        Step 1 of the assistant spec
 ├── decisions/
 │   ├── 2026-05-18-library-vetting.md              Pre-MVP Research — 12 vetting items
 │   └── 2026-05-18-sqldelight-schema-sketch.md     6-table schema + FTS5 strategy
