@@ -136,6 +136,26 @@ class JavaSoundPlayerInterruptTest {
     }
 
     @Test
+    fun `a command that arrives as the line is re-armed is not left waiting`() = runBlocking {
+        // start() clears the interrupt. If that interrupt was Stop's, only a second look at the queue
+        // finds it before the next write blocks. The port stays full here, so that write would never end.
+        val real = WasapiOutputLine(port, fmt)
+        var onRearm: (() -> Unit)? = null
+        val line = object : PcmOutputLine by real {
+            override fun start() {
+                onRearm?.let { onRearm = null; it() }
+                real.start()
+            }
+        }
+        val player = player(line)
+        player.startAndBlockInFirstFrame()
+        onRearm = { runBlocking { player.stop() } }
+        real.interrupt(discard = true) // cuts the write short, so the actor re-arms for the rest
+        withTimeout(2_000) { player.state.first { it == PlayerState.Idle } }
+        assertEquals(1, port.calls.count { it == "close" })
+    }
+
+    @Test
     fun `a seek drops what was left of the old frame`() = runBlocking {
         val player = player()
         player.startAndBlockInFirstFrame(frames = 1)

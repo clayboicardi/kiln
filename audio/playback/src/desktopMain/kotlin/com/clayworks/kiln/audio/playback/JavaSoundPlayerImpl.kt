@@ -246,7 +246,7 @@ internal class JavaSoundPlayerImpl(
                 val rest = unwritten
                 val tailEndsAt = tailEndsAtNanos
                 if (mode == Mode.PLAYING && rest != null) {
-                    write(rest.frame, rest.offset)
+                    writeRest(rest)
                 } else if (mode == Mode.PLAYING && tailEndsAt != null) {
                     playOutTail(tailEndsAt)
                 } else if (mode == Mode.PLAYING && fc != null) {
@@ -600,19 +600,34 @@ internal class JavaSoundPlayerImpl(
     }
 
     /**
+     * The interrupt that cut [rest]'s write short also disarmed the line, so start() re-arms it. That
+     * clears any interrupt that has only just landed, too, so look for its command once more: the write
+     * could block with nothing left to wake it (codex, PR #42).
+     */
+    private suspend fun writeRest(rest: Unwritten) {
+        try {
+            line?.start()
+        } catch (e: Exception) {
+            failPlayback(e)
+            return
+        }
+        val command = commands.tryReceive().getOrNull()
+        if (command != null) handleCommandBatch(command) else write(rest.frame, rest.offset)
+    }
+
+    /**
      * Write [frame] from [offset]. An interrupted write returns early; the rest goes to [unwritten], and
      * the actor comes back for it once it has handled whatever command cut it short.
      */
     private suspend fun write(frame: AudioFrame, offset: Int) {
         val l = line ?: return
         try {
-            if (unwritten != null) l.start() // the interrupt that cut it short also disarmed the line
             val written = l.write(frame.bytes, offset, frame.byteCount - offset)
             val end = offset + written
             if (end < frame.byteCount) {
                 // Without this, an output that takes nothing and reports nothing would spin here for good.
                 stalledWrites = if (written > 0) 0 else stalledWrites + 1
-                if (stalledWrites >= MAX_STALLED_WRITES) throw OutputLineException.DeviceProblem("the output stopped taking audio")
+                if (stalledWrites >= MAX_STALLED_WRITES) throw OutputLineException.DeviceProblem("the output stopped playing")
                 unwritten = Unwritten(frame, end)
                 return
             }
