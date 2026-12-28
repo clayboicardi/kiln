@@ -559,7 +559,7 @@ Positions come from a new actor field, `lastWrittenMs`: the end of the last fram
 
 ### Task 8: Check it for real, then PR A
 
-Clay drives and the session reads the database. Copy databases to `$env:TEMP`, never into the repo:
+The session does what it can over adb (taps, media keys, volume, force-stop) and reads the database. Clay is needed for earbuds, headset, USB dongle and anything judged by ear, plus the desktop clicks if the session can't control the desktop. Do the rest first and ask for those in one sitting. Copy databases to `$env:TEMP`, never into the repo:
 
 ```powershell
 $adb = 'C:/Users/chawo/Desktop/platform-tools/adb.exe'
@@ -587,6 +587,7 @@ Then `adb shell cmd audio set-enable-hardening enable`.
 - [ ] **Step 3: Desktop.** A 16-bit and a 24-bit song, Next, Previous, seek, pause, a song that won't open (AAC), a full album, and closing the window mid-song. Rows match what was done, and the last one is `stopped`.
 - [ ] **Step 4: Docs.** Add to `CLAUDE.md`'s gotchas what this work taught, at least: all player changes must report history, the service connection rule, the row lifecycle. Update its status line.
 - [ ] **Step 5: Open PR A** with the smoke results. No real song titles or history in the PR text.
+- [ ] **Step 6: Outside review, then merge.** Give Clay one prompt to carry to both Gemini 4 Carbon and GPT Astra-6.3 ("Working with Clay" in `CLAUDE.md` says how), with the PR link and this plan. Ask for ways a listen could be lost, counted twice or logged with the wrong reason, and for background-playback failures on Android 14 to 17. Fix what's real, then ask Clay for the merge.
 
 ---
 
@@ -754,7 +755,7 @@ Three views: Recent, By day, By artist. Recent rows show title, artist, when, an
 
 ### Task 13: Check it for real, then PR B
 
-- [ ] **Step 1: On the Pixel 7 Pro and the desktop:** the screen matches what was played; export opens in a text editor with no paths in it; weekly export writes at once into a chosen folder, and a second one a minute later (turn it off and on) replaces the file and leaves no `.old` or `.new`; rename that folder and the error shows; delete one artist and both the screen and the weekly file lose them; delete everything while a song plays, let it finish, and it doesn't come back.
+- [ ] **Step 1: On the Pixel 7 Pro and the desktop,** split with Clay as in Task 8: the screen matches what was played; export opens in a text editor with no paths in it; weekly export writes at once into a chosen folder, and a second one a minute later (turn it off and on) replaces the file and leaves no `.old` or `.new`; rename that folder and the error shows; delete one artist and both the screen and the weekly file lose them; delete everything while a song plays, let it finish, and it doesn't come back.
 - [ ] **Step 2: Speed on the desktop,** on a copy of the database with 200 000 made-up listens added by a throwaway script that isn't committed. Skip through 20 songs and open the history screen: no stutter in sound or scrolling.
 - [ ] **Step 3: Docs.** Update `CLAUDE.md` status and gotchas, and mark step 1 done in the spec's §5.
 - [ ] **Step 4: Open PR B** with the results, without real history.
