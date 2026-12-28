@@ -285,8 +285,10 @@ internal class JavaSoundPlayerImpl(
     private suspend fun applyCommand(cmd: PlayerCommand) {
         when (cmd) {
             is PlayerCommand.LoadQueue -> handleLoadQueue(cmd)
-            is PlayerCommand.SkipToNext -> handleSkip(nextIndexOrNull(_queue.value), Direction.FORWARD)
-            is PlayerCommand.SkipToPrevious -> handleSkip(previousIndexOrNull(_queue.value), Direction.BACKWARD)
+            // Next and Previous ignore RepeatMode.One, as on Android: it repeats a song that ends, and
+            // the listener is asking for another one.
+            is PlayerCommand.SkipToNext -> handleSkip(stepIndex(_queue.value.currentIndex, Direction.FORWARD), Direction.FORWARD)
+            is PlayerCommand.SkipToPrevious -> handleSkip(stepIndex(_queue.value.currentIndex, Direction.BACKWARD), Direction.BACKWARD)
             is PlayerCommand.SkipTo -> handleSkip(cmd.index.takeIf { it in _queue.value.items.indices }, direction = null)
             is PlayerCommand.Stop -> { teardownActivePlayback(); mode = Mode.IDLE; _state.value = PlayerState.Idle }
             is PlayerCommand.SeekTo -> handleSeek(cmd.positionMs)
@@ -554,7 +556,7 @@ internal class JavaSoundPlayerImpl(
         }
     }
 
-    /** One step through the queue for skip-ahead: RepeatMode.All wraps; RepeatMode.One is ignored. */
+    /** One step through the queue for Next, Previous and skip-ahead: RepeatMode.All wraps; RepeatMode.One is ignored. */
     private fun stepIndex(index: Int, direction: Direction): Int? {
         val q = _queue.value
         if (q.items.isEmpty()) return null
@@ -683,7 +685,7 @@ internal class JavaSoundPlayerImpl(
     }
 
     private suspend fun advanceOnEof() {
-        val next = nextIndexOrNull(_queue.value)
+        val next = indexAfterEnd(_queue.value)
         teardownActivePlayback()
         if (next == null) {
             mode = Mode.IDLE
@@ -802,20 +804,10 @@ internal class JavaSoundPlayerImpl(
         rgProcessor.setLinearGain(gain)
     }
 
-    private fun nextIndexOrNull(q: QueueState): Int? = when {
-        q.items.isEmpty() -> null
-        q.repeatMode == RepeatMode.One -> q.currentIndex.coerceAtLeast(0)
-        q.currentIndex < q.items.lastIndex -> q.currentIndex + 1
-        q.repeatMode == RepeatMode.All -> 0
-        else -> null
-    }
-
-    private fun previousIndexOrNull(q: QueueState): Int? = when {
-        q.items.isEmpty() -> null
-        q.currentIndex > 0 -> q.currentIndex - 1
-        q.repeatMode == RepeatMode.All -> q.items.lastIndex
-        else -> null
-    }
+    /** What plays when the current song ends by itself. */
+    private fun indexAfterEnd(q: QueueState): Int? =
+        if (q.repeatMode == RepeatMode.One && q.items.isNotEmpty()) q.currentIndex.coerceAtLeast(0)
+        else stepIndex(q.currentIndex, Direction.FORWARD)
 
     private fun outputError(e: Exception, format: com.clayworks.kiln.audio.dsp.DecodedAudioFormat): PlayerError =
         when (e) {

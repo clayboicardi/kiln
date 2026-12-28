@@ -206,6 +206,24 @@ class JavaSoundPlayerSkipTest {
     }
 
     @Test
+    fun `Next moves on from an unplayable song even with RepeatMode One`() = runBlocking {
+        // Repeat-one repeats a song that ends. Next is the listener asking for another one, as on Android.
+        val ids = listOf("a24", "b24", "c24", "d")
+        val (player, _, decoder) = setup(ids)
+        val notices = collectNotices(player)
+        player.setRepeatMode(RepeatMode.One)
+        player.loadQueue(ids.map(::item), startIndex = 0, autoPlay = true)
+        player.skipToNext()
+        player.awaitDrained()
+        assertEquals(3, player.queue.value.currentIndex)
+        assertEquals(PlayerState.Ready(isPlaying = true), player.state.value)
+        assertEquals(4, decoder.openCount, "each song once")
+        notices.awaitCount(2)
+        assertEquals(listOf("Track b24", "Track c24"), notices.map { (it as PlaybackNotice.Skipped).title })
+        coroutineContext.cancelChildren()
+    }
+
+    @Test
     fun `the last song failing too says that playback stopped`() = runBlocking {
         // Both failures are the same error, so the player's state doesn't change between them. Without
         // this notice the last thing on screen would be "Skipped b24", as if something had come next.
