@@ -8,6 +8,7 @@ import com.clayworks.kiln.audio.dsp.SampleFormat
 import com.clayworks.kiln.audio.playback.OutputEngine
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.Control
+import javax.sound.sampled.FloatControl
 import javax.sound.sampled.Line
 import javax.sound.sampled.LineListener
 import javax.sound.sampled.SourceDataLine
@@ -49,6 +50,16 @@ class JavaSoundOutputLineTest {
     }
 
     @Test
+    fun `setVolume turns 0-1 into decibels within the control's range`() {
+        val gain = FakeGain(minimum = -80f, maximum = 6f)
+        val line = JavaSoundOutputLine(FakeSourceDataLine(gain = gain), fmt)
+        for ((linear, db) in listOf(1f to 0f, 0.5f to -6.02f, 0.1f to -20f, 0f to -80f, 0.00001f to -80f)) {
+            line.setVolume(linear)
+            assertEquals(db, gain.value, 0.01f, "$linear")
+        }
+    }
+
+    @Test
     fun `the fallback route reports an unknown device rate`() {
         // Java Sound can't observe the Windows mix rate, so it must not claim one (or "not resampled").
         val route = JavaSoundOutputLine(FakeSourceDataLine(), fmt).route()
@@ -76,10 +87,14 @@ class JavaSoundOutputLineTest {
         kotlin.test.assertIs<OutputLineException.DeviceProblem>(e)
     }
 
-    /** No-hardware SourceDataLine. Records calls; no gain control, so setVolume short-circuits. */
+    private class FakeGain(minimum: Float, maximum: Float) :
+        FloatControl(Type.MASTER_GAIN, minimum, maximum, 0.01f, -1, 0f, "dB")
+
+    /** No-hardware SourceDataLine. Records calls. Without a [gain] control, setVolume short-circuits. */
     private class FakeSourceDataLine(
         private val bufferSize: Int = 4096,
         private val available: Int = 0,
+        private val gain: FloatControl? = null,
     ) : SourceDataLine {
         val calls = mutableListOf<String>()
         var openedBufferSize: Int = -1
@@ -104,8 +119,9 @@ class JavaSoundOutputLineTest {
         override fun isOpen(): Boolean = true
         override fun getLineInfo(): Line.Info = Line.Info(SourceDataLine::class.java)
         override fun getControls(): Array<Control> = arrayOf()
-        override fun isControlSupported(control: Control.Type): Boolean = false
-        override fun getControl(control: Control.Type): Control = throw IllegalArgumentException("no $control")
+        override fun isControlSupported(control: Control.Type): Boolean = gain != null && control == gain.type
+        override fun getControl(control: Control.Type): Control =
+            gain?.takeIf { it.type == control } ?: throw IllegalArgumentException("no $control")
         override fun addLineListener(listener: LineListener) = Unit
         override fun removeLineListener(listener: LineListener) = Unit
     }
