@@ -167,6 +167,9 @@ class Media3ExoPlayerImpl(
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // Media3 reports an error and then goes idle, back to back. That Idle is part of the error,
+            // so keep showing it. The next load or stop() replaces it.
+            if (playbackState == Player.STATE_IDLE && exo.playerError != null) return
             _state.value = when (playbackState) {
                 Player.STATE_IDLE -> PlayerState.Idle
                 Player.STATE_BUFFERING -> PlayerState.Buffering

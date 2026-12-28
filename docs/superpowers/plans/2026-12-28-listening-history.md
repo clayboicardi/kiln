@@ -18,7 +18,7 @@
 
 ## Global Constraints
 
-- **Gradle on Clay's desktop (PowerShell):** set `$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'` first. JDK 25 hangs the daemon. If every Android AAR fails to transform, run once with `--refresh-dependencies`.
+- **Gradle on Clay's desktop (PowerShell):** set `$env:JAVA_HOME = (Get-Item 'C:\Program Files\Eclipse Adoptium\jdk-21*')[-1].FullName` first. JDK 25 hangs the daemon. If every Android AAR fails to transform, run once with `--refresh-dependencies`.
 - **Full build, after every task:** `.\gradlew :app-android:assembleDebug :app-desktop:assemble :data:library:build :audio:playback:build :ui:components:desktopTest :app-desktop:test :app-android:testDebugUnitTest`
 - Every database write goes through `DatabaseWriter.write { }`. Its block never suspends.
 - `PlaybackEventSink.report` never suspends, blocks or throws. A failed history write is logged and never affects playback.

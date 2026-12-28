@@ -53,6 +53,7 @@ import com.clayworks.kiln.ui.components.home.KilnHomeScreen
 import com.clayworks.kiln.ui.components.settings.BackfillUiState
 import com.clayworks.kiln.ui.components.settings.ScanUiState
 import com.clayworks.kiln.ui.components.specsheet.LocalLibraryStats
+import com.clayworks.kiln.ui.components.specsheet.LocalPlaybackDiagnostics
 import com.clayworks.kiln.ui.components.specsheet.LocalPlayer
 import com.clayworks.kiln.ui.components.settings.SettingsScreen
 import com.clayworks.kiln.ui.components.settings.SettingsState
@@ -87,9 +88,9 @@ fun main() {
     // not Composable-bound. application { } is a Composable-scoped coroutine
     // environment; remember{} inside it ties the graph to the Compose runtime
     // and is not guaranteed identity across recomposition (especially future
-    // multi-window scenarios). The graph holds native resources (JavaSound +
-    // libFLAC); making its lifecycle explicit matches the Android side's
-    // KilnApplication ownership pattern.
+    // multi-window scenarios). The graph holds native resources (the WASAPI /
+    // Java Sound output line + libFLAC); making its lifecycle explicit matches
+    // the Android side's KilnApplication ownership pattern.
     val graph = DesktopAppGraph::class.create(
         userDataDir = UserDataDir(Path.of(System.getProperty("user.home"), ".kiln")),
     )
@@ -148,6 +149,7 @@ fun main() {
                         CompositionLocalProvider(
                             LocalLibraryStats provides graph.libraryStats,
                             LocalPlayer provides graph.player,
+                            LocalPlaybackDiagnostics provides graph.playbackDiagnostics,
                         ) {
                             KilnHomeScreen(
                                 musicSource = graph.musicSource,

@@ -17,6 +17,7 @@ import java.io.File
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -84,6 +85,46 @@ class JvmFlacDecoderImplTest {
         }
     }
 
+    /** What is left to play: the first frame's time, and all the audio. */
+    private suspend fun DecodedStream.rest(): Pair<Long, ByteArray> {
+        val frames = frames.toList()
+        return frames.first().timestampMs to frames.fold(ByteArray(0)) { all, f -> all + f.bytes.copyOf(f.byteCount) }
+    }
+
+    @Test
+    fun `a seek plays from exactly the asked sample, to the end`() = runBlocking {
+        // libFLAC hands over the rest of the target's block during the seek itself. Dropping it lost up
+        // to a block (~100 ms), and everything when the target was in the last block.
+        val playable = fixturePlayable("sine_440_stereo_16_44.flac", sampleRate = 44100, bitDepth = 16, channels = 2, durationMs = 500)
+        when (val result = JvmFlacDecoderImpl(LibFlacLoader.load()).open(playable)) {
+            is Either.Left -> fail("open() returned Left: ${result.value}")
+            is Either.Right -> result.value.use { stream ->
+                val whole = stream.rest().second
+                // The first seek is from the end: a song paused in its last moment, then dragged back.
+                for (ms in listOf(100L, 0L, 490L, 250L)) {
+                    stream.seekTo(ms)
+                    val (start, audio) = stream.rest()
+                    assertEquals(ms, start, "first frame after a seek to $ms ms")
+                    assertContentEquals(whole.copyOfRange((ms * 44_100 / 1_000).toInt() * 4, whole.size), audio, "audio after a seek to $ms ms")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a seek to the very end finishes the song instead of failing`() = runBlocking {
+        val playable = fixturePlayable("sine_440_stereo_16_44.flac", sampleRate = 44100, bitDepth = 16, channels = 2, durationMs = 500)
+        when (val result = JvmFlacDecoderImpl(LibFlacLoader.load()).open(playable)) {
+            is Either.Left -> fail("open() returned Left: ${result.value}")
+            is Either.Right -> result.value.use { stream ->
+                for (ms in listOf(500L, 60_000L)) {
+                    stream.seekTo(ms)
+                    assertEquals(4, stream.rest().second.size, "only the last sample is left")
+                }
+            }
+        }
+    }
+
     @Test
     fun `open 24-96 fixture, drain frames, 24-bit packing produces expected byte count`() = runBlocking {
         val decoder = JvmFlacDecoderImpl(LibFlacLoader.load())
@@ -104,6 +145,27 @@ class JvmFlacDecoderImplTest {
                 assertEquals(288000L, totalBytes, "48000 × 2ch × 3B (24-bit packed)")
             }
         }
+    }
+
+    /**
+     * Final review I2(a): a bit depth the PCM packer can't represent is rejected at open, not by a
+     * later throw from the stream's format getter. The fixture is 20-bit (FLAC allows 4-32 bits;
+     * DVD-A/HDCD rips use 20). It was encoded with flac 1.5.0 from a WAVE_FORMAT_EXTENSIBLE file
+     * (24-bit container, wValidBitsPerSample = 20). `ffprobe -select_streams a:0` reports
+     * bits_per_raw_sample=20.
+     */
+    @Test
+    fun `open of a 20-bit FLAC returns CorruptStream`() = runBlocking {
+        val decoder = JvmFlacDecoderImpl(LibFlacLoader.load())
+        val playable = fixturePlayable("sine_440_stereo_20_44.flac", 44100, 20, 2, 500)
+        val result = decoder.open(playable)
+        if (result is Either.Right) {
+            result.value.close()
+            fail("a 20-bit FLAC must be rejected at open, got a stream")
+        }
+        val error = (result as Either.Left).value
+        val corrupt = error as? DecoderError.CorruptStream ?: fail("expected CorruptStream; got $error")
+        assertTrue("20" in corrupt.message, "the message names the bit depth: ${corrupt.message}")
     }
 
     @Test

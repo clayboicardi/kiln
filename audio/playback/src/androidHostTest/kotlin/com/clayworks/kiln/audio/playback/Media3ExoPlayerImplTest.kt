@@ -11,6 +11,7 @@
 
 package com.clayworks.kiln.audio.playback
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import arrow.core.Either
 import com.clayworks.kiln.audio.dsp.AudioFrame
@@ -39,8 +40,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 class Media3ExoPlayerImplTest {
@@ -247,6 +251,31 @@ class Media3ExoPlayerImplTest {
         assertEquals(3, q.items.size)
         assertEquals(0, q.currentIndex, "startIndex=0 must always map to resolved index 0")
         assertEquals("a", q.items[q.currentIndex].itemId.value)
+    }
+
+    /** Let ExoPlayer's own thread and its callbacks run until [condition] holds. */
+    private fun runUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "timed out waiting until $what" }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+            Thread.yield()
+        }
+    }
+
+    @Test
+    fun `a song that won't open stays an error until something else is asked for`() = runBlocking {
+        // Media3 reports the error and then goes idle, in the same breath. Taking that Idle at face value
+        // wiped the error before any screen could show it.
+        val player = newPlayer(source = SelectivelyResolvingSource(setOf("missing")))
+        fun item(id: String) = MediaItem(ItemId(id), SourceId("test"), MediaItem.Kind.Track, id, null, null, null, emptyMap())
+        player.loadQueue(listOf(item("missing")), startIndex = 0, autoPlay = true)
+        runUntil("the load ends") { player.state.value is PlayerState.Error || player.state.value == PlayerState.Idle }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertTrue(player.state.value is PlayerState.Error, "was ${player.state.value}")
+
+        player.stop()
+        assertEquals(PlayerState.Idle, player.state.value)
     }
 
     @Test

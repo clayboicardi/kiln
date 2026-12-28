@@ -24,6 +24,9 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.Tab
 import cafe.adriel.voyager.navigator.tab.TabOptions
 import com.clayworks.kiln.audio.playback.PlayerState
+import com.clayworks.kiln.ui.components.playback.formatOutputRoute
+import com.clayworks.kiln.ui.components.playback.playerErrorMessage
+import com.clayworks.kiln.ui.components.specsheet.LocalPlaybackDiagnostics
 import com.clayworks.kiln.ui.components.specsheet.LocalPlayer
 import com.clayworks.kiln.ui.components.specsheet.SpecSheetScreen
 import kotlinx.coroutines.launch
@@ -62,6 +65,9 @@ class NowPlayingHomeScreen : Screen {
         val playerState by player.state.collectAsState()
         val queue by player.queue.collectAsState()
         val positionMs by player.positionMs.collectAsState()
+        val diagnostics = LocalPlaybackDiagnostics.current
+        // Skip notices aren't collected here: KilnHomeScreen shows them as a Snackbar on every tab (R20).
+        val route by diagnostics.outputRoute.collectAsState()
         val coroutineScope = rememberCoroutineScope()
 
         val state = NowPlayingState(
@@ -69,6 +75,8 @@ class NowPlayingHomeScreen : Screen {
             currentItem = queue.currentItem,
             positionMs = positionMs,
             durationMs = queue.currentItem?.durationMs ?: 0L,
+            errorMessage = (playerState as? PlayerState.Error)?.let { playerErrorMessage(it.cause) },
+            outputLine = route?.let(::formatOutputRoute),
         )
 
         NowPlayingContent(
