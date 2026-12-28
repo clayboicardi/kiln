@@ -328,3 +328,30 @@ Codex reviewed the issue's original **16-bit TPDF-dither fallback** proposal. Th
 | 5 | A dedicated output-format `StateFlow`, cleared on teardown/error | Already satisfied by `PlaybackDiagnostics.outputRoute` (§5.7). |
 | 6 | Conversion test matrix (sign, full scale, misalignment, byteCount, no allocation) | **Adopted** for `repack24in32` (§8). The dither/RNG items don't apply. |
 | — | Auto-advance: stop on failure in this patch, and ship skip-ahead separately | **Not adopted (Clay, 2026-09-23).** Skip-ahead stays: its own commit, capped at 3 attempts, with `RepeatMode.All` cycles counting toward the cap, `RepeatMode.One` ignored, and device errors and explicit clicks never skipping (§5.6). Those rules bound the queue-cycle and surprise-traversal concerns Codex raised. |
+
+## 12. Addendum 2026-12-28: what changed after this design
+
+The code differs from the sections above in these places. Where they disagree, this addendum is right.
+
+**After Clay's hands-on check**
+- **Headroom.** Every WASAPI stream plays 2 dB down, clear of the limiter on Windows' final mix. Numbers: the 2026-12-27 addendum in [`../../decisions/2026-09-23-wasapi-shared-pull-forward.md`](../../decisions/2026-09-23-wasapi-shared-pull-forward.md).
+- **Play after a lost output** opens the song again where it stopped (`keepPlace`).
+- **Skip notices** show as a snackbar on every tab, not only on Now Playing.
+
+**After the outside review (Antigravity, 11 findings)**
+
+| # | Section | Now |
+|---|---|---|
+| F1 | §5.6, §5.7 | Playback errors show as a snackbar on every tab too, on both platforms. A new `PlaybackNotice.Stopped` says when skip-ahead ran out of songs. |
+| F2 | §5.4 | §5.4 accepted losing the rest of one decoded block at a pause. In practice it lost far more: `interrupt()` came before the command was queued, so the actor could run through decoded frames without playing them. Commands are now queued first, and the rest of an interrupted frame is kept and written next. Nothing is lost. An output that takes nothing three times in a row is a device error. |
+| F3 | §5.3, §5.4 | `setVolume` acts on Kiln's own stream (`IAudioStreamVolume`), together with the headroom. `ISimpleAudioVolume` isn't used: it's the user's Volume Mixer slider. |
+| F4 | §8 | CI also runs the DSP, UI and desktop-app tests. |
+| F5 | §5.4, §5.6 | The end of a song is a state the actor waits in, not a park. Stop, Next, Pause and Release work during it. |
+| F6 | §5.3 | `dwChannelMask` names the speakers for 3 to 8 channels too. With 0, Windows played only the first two channels. |
+| F7 | §5.6 | Next and Previous ignore `RepeatMode.One`, as on Android. |
+| F8 | §5.3 | `E_INVALIDARG` from opening a format is `FormatRejected`, so the song is skipped instead of stopping playback. |
+| F9 | §5.6 | The position is set once the output is open, so a rejected song shows 0:00. |
+| F10 | §8 | The fake output ignores writes after an interrupt, like the real one. New tests run the player on real threads over the real `WasapiOutputLine`. |
+| F11 | | Comments and docs brought in line, including this addendum. |
+
+**Wording:** the fallback engine is called "Java Sound fallback" on screen.

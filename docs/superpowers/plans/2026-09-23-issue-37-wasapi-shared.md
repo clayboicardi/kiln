@@ -31,7 +31,7 @@
 
 The five inputs most likely to bite a real listener that the spec implies but doesn't spell out. Each has its test in the owning task.
 
-1. **The output device disappears mid-track** (a USB DAC is unplugged, or the Windows default device is switched). Playback must stop with a visible "Output device unavailable", the queue position must stay put (no skip storm), and the next explicit play must use the new default device. *Task 2, "device problem mid-stream" test; Task 6, open re-resolves the endpoint on every open.*
+1. **The output device disappears mid-track** (a USB DAC is unplugged). Playback must stop with a visible "Output device unavailable", the queue position must stay put (no skip storm), and the next explicit play must use the new default device. (Corrected 2026-12-28: switching the Windows default device doesn't stop playback. The song plays on where it is, and the next song opens on the new default.) *Task 2, "device problem mid-stream" test; Task 6, open re-resolves the endpoint on every open.*
 2. **Tracks shorter than the output buffer** (≤ 200 ms stingers and hidden-track gaps). EOF must wait only for the audio actually queued, capped at twice the buffer, and must not clip or hang. *Task 1, the two EOF-tail tests.*
 3. **Sample rates the device doesn't run natively** (88.2 and 176.4 kHz on a 48 kHz mix). They must still open, via Windows' SRC, and the UI must say "resampled". *Task 5 probe matrix includes 88.2/176.4; Task 8 route-format test.*
 4. **Mono files.** The format must carry the `SPEAKER_FRONT_CENTER` mask and open. *Task 4 byte-layout test; Task 5 probe includes mono.*
